@@ -1,0 +1,160 @@
+// Settings controller for Jynx17.
+// Built at runtime as a subclass of PSListController, so the build doesn't need
+// the private Preferences framework (Settings has already loaded it).
+#import <UIKit/UIKit.h>
+#import <objc/runtime.h>
+#import <objc/message.h>
+#import <dlfcn.h>
+
+static IMP sSuperViewDidLoad;
+
+// The bundle this code was loaded from (a runtime-made class would otherwise
+// resolve to the Settings app's own bundle, which has no Root.plist).
+static NSBundle *J17Bundle(void) {
+    static NSBundle *b;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        Dl_info info;
+        if (dladdr((const void *)&J17Bundle, &info) && info.dli_fname)
+            b = [NSBundle bundleWithPath:@(info.dli_fname).stringByDeletingLastPathComponent];
+    });
+    return b;
+}
+
+static NSBundle *J17_bundle(id self, SEL _cmd) { return J17Bundle(); }
+
+static NSString *J17PlistName(id self) {
+    if ([NSStringFromClass([self class]) isEqualToString:@"J17SubListController"]) {
+        id spec = [self respondsToSelector:NSSelectorFromString(@"specifier")] ? ((id (*)(id, SEL))objc_msgSend)(self, NSSelectorFromString(@"specifier")) : nil;
+        id name = spec ? ((id (*)(id, SEL, id))objc_msgSend)(spec, NSSelectorFromString(@"propertyForKey:"), @"plistName") : nil;
+        if ([name isKindOfClass:NSString.class]) return name;
+    }
+    return @"Root";
+}
+
+// "Other Apps" page: one switch per installed app (key exclude-<bundle id>)
+static id J17Call(id obj, NSString *name) {
+    SEL sel = NSSelectorFromString(name);
+    if (!obj || ![obj respondsToSelector:sel]) return nil;
+    return ((id (*)(id, SEL))objc_msgSend)(obj, sel);
+}
+
+static NSArray *J17AppSpecifiers(id self) {
+    Class specCls = objc_getClass("PSSpecifier");
+    SEL make = NSSelectorFromString(@"preferenceSpecifierNamed:target:set:get:detail:cell:edit:");
+    SEL setProp = NSSelectorFromString(@"setProperty:forKey:");
+    NSMutableArray *specs = [NSMutableArray array];
+    if (!specCls) return specs;
+
+    // Which apps are already selected (read once)
+    NSDictionary *current = nil;
+    CFPreferencesAppSynchronize(CFSTR("com.local.jynx17"));
+    CFDictionaryRef all = CFPreferencesCopyMultiple(NULL, CFSTR("com.local.jynx17"), kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    if (all) { current = (__bridge_transfer NSDictionary *)all; }
+
+    id ws = J17Call(objc_getClass("LSApplicationWorkspace"), @"defaultWorkspace");
+    NSArray *apps = J17Call(ws, @"allInstalledApplications");
+    NSMutableArray *selected = [NSMutableArray array], *others = [NSMutableArray array];
+    for (id proxy in apps) {
+        NSString *bid = J17Call(proxy, @"applicationIdentifier");
+        NSString *name = J17Call(proxy, @"localizedName");
+        NSString *type = J17Call(proxy, @"applicationType");
+        NSArray *tags = J17Call(proxy, @"appTags");
+        if (![bid isKindOfClass:NSString.class] || ![name isKindOfClass:NSString.class] || !name.length) continue;
+        if ([tags isKindOfClass:NSArray.class] && [tags containsObject:@"hidden"]) continue;
+        if (![type isEqual:@"User"] && ![type isEqual:@"System"]) continue;
+        id on = current[[@"exclude-" stringByAppendingString:bid]];
+        BOOL isOn = [on respondsToSelector:@selector(boolValue)] && [on boolValue];
+        [(isOn ? selected : others) addObject:@{@"bid": bid, @"name": name}];
+    }
+    NSComparator byName = ^NSComparisonResult(NSDictionary *a, NSDictionary *b) { return [a[@"name"] localizedCaseInsensitiveCompare:b[@"name"]]; };
+    [selected sortUsingComparator:byName];
+    [others sortUsingComparator:byName];
+
+    SEL iconSel = NSSelectorFromString(@"_applicationIconImageForBundleIdentifier:format:scale:");
+    void (^addSection)(NSString *, NSString *, NSArray *) = ^(NSString *title, NSString *footer, NSArray *rows) {
+        id group = ((id (*)(id, SEL, id, id, SEL, SEL, Class, NSInteger, Class))objc_msgSend)(specCls, make, title, nil, NULL, NULL, Nil, 0, Nil);
+        if (footer) ((void (*)(id, SEL, id, id))objc_msgSend)(group, setProp, footer, @"footerText");
+        [specs addObject:group];
+        for (NSDictionary *r in rows) {
+            id spec = ((id (*)(id, SEL, id, id, SEL, SEL, Class, NSInteger, Class))objc_msgSend)(specCls, make, r[@"name"], self,
+                         NSSelectorFromString(@"setPreferenceValue:specifier:"), NSSelectorFromString(@"readPreferenceValue:"), Nil, 6, Nil);
+            ((void (*)(id, SEL, id, id))objc_msgSend)(spec, setProp, [@"exclude-" stringByAppendingString:r[@"bid"]], @"key");
+            ((void (*)(id, SEL, id, id))objc_msgSend)(spec, setProp, @"com.local.jynx17", @"defaults");
+            ((void (*)(id, SEL, id, id))objc_msgSend)(spec, setProp, @"com.local.jynx17/prefs.changed", @"PostNotification");
+            ((void (*)(id, SEL, id, id))objc_msgSend)(spec, setProp, @NO, @"default");
+            if ([UIImage respondsToSelector:iconSel]) {
+                UIImage *img = ((id (*)(id, SEL, id, int, CGFloat))objc_msgSend)(UIImage.class, iconSel, r[@"bid"], 0, UIScreen.mainScreen.scale);
+                if (img) ((void (*)(id, SEL, id, id))objc_msgSend)(spec, setProp, img, @"iconImage");
+            }
+            [specs addObject:spec];
+        }
+    };
+    NSString *explain = @"Apps switched on here are never closed by Clear All. Newly selected apps move to this section the next time you open this page.";
+    if (selected.count) {
+        addSection(@"Never Closed", explain, selected);
+        addSection(@"All Apps", nil, others);
+    } else {
+        addSection(@"", explain, @[]);   // explanation at the top when nothing is selected yet
+        addSection(@"All Apps", nil, others);
+    }
+    return specs;
+}
+
+static id J17_specifiers(id self, SEL _cmd) {
+    id specs = [self valueForKey:@"_specifiers"];
+    if (!specs) {
+        NSString *plist = J17PlistName(self);
+        if ([plist isEqualToString:@"AppPicker"]) {
+            specs = J17AppSpecifiers(self);
+            [(UIViewController *)self setTitle:@"Other Apps"];
+            [self setValue:specs forKey:@"_specifiers"];
+            return specs;
+        }
+        SEL withBundle = NSSelectorFromString(@"loadSpecifiersFromPlistName:target:bundle:");
+        if ([self respondsToSelector:withBundle])
+            specs = ((id (*)(id, SEL, id, id, id))objc_msgSend)(self, withBundle, plist, self, J17Bundle());
+        else
+            specs = ((id (*)(id, SEL, id, id))objc_msgSend)(self, NSSelectorFromString(@"loadSpecifiersFromPlistName:target:"), plist, self);
+        [self setValue:specs forKey:@"_specifiers"];
+    }
+    return specs;
+}
+
+static void J17_respring(UIViewController *self, SEL _cmd) {
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Respring"
+                                                               message:@"Restart SpringBoard now to apply your settings?"
+                                                        preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Respring" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x) {
+        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                                             CFSTR("com.local.jynx17/respring"), NULL, NULL, true);
+    }]];
+    [self presentViewController:a animated:YES completion:nil];
+}
+
+static void J17_viewDidLoad(UIViewController *self, SEL _cmd) {
+    if (sSuperViewDidLoad) ((void (*)(id, SEL))sSuperViewDidLoad)(self, _cmd);
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Respring"
+                                                                              style:UIBarButtonItemStylePlain
+                                                                             target:self
+                                                                             action:NSSelectorFromString(@"respring")];
+}
+
+static void J17MakeClass(const char *name, Class base) {
+    if (objc_getClass(name)) return;
+    Class c = objc_allocateClassPair(base, name, 0);
+    class_addMethod(c, NSSelectorFromString(@"specifiers"), (IMP)J17_specifiers, "@@:");
+    class_addMethod(c, NSSelectorFromString(@"bundle"), (IMP)J17_bundle, "@@:");
+    class_addMethod(c, @selector(viewDidLoad), (IMP)J17_viewDidLoad, "v@:");
+    class_addMethod(c, NSSelectorFromString(@"respring"), (IMP)J17_respring, "v@:");
+    objc_registerClassPair(c);
+}
+
+__attribute__((constructor)) static void J17RegisterController(void) {
+    Class base = objc_getClass("PSListController");
+    if (!base) return;
+    sSuperViewDidLoad = class_getMethodImplementation(base, @selector(viewDidLoad));
+    J17MakeClass("J17RootListController", base);
+    J17MakeClass("J17SubListController", base);
+}

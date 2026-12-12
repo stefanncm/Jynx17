@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>items</key>
+	<array>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>iOS 17 replacements for Lynx 2's Lock Screen, Phone, SpringBoard and App Switcher options. Turn the same options OFF in Lynx 2. Respring after changing settings.</string>
+			<key>label</key>
+			<string>Jynx17</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSLinkCell</string>
+			<key>detail</key>
+			<string>J17SubListController</string>
+			<key>label</key>
+			<string>Lock Screen</string>
+			<key>plistName</key>
+			<string>LockScreen</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSLinkCell</string>
+			<key>detail</key>
+			<string>J17SubListController</string>
+			<key>label</key>
+			<string>Phone</string>
+			<key>plistName</key>
+			<string>Phone</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSLinkCell</string>
+			<key>detail</key>
+			<string>J17SubListController</string>
+			<key>label</key>
+			<string>SpringBoard</string>
+			<key>plistName</key>
+			<string>SpringBoard</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSLinkCell</string>
+			<key>detail</key>
+			<string>J17SubListController</string>
+			<key>label</key>
+			<string>App Switcher</string>
+			<key>plistName</key>
+			<string>AppSwitcher</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>Jynx17 @VERSION@
+For iOS 17-17.3.1 · RootHide Dopamine</string>
+			<key>label</key>
+			<string></string>
+		</dict>
+		<dict>
+			<key>action</key>
+			<string>respring</string>
+			<key>cell</key>
+			<string>PSButtonCell</string>
+			<key>isDestructive</key>
+			<true/>
+			<key>label</key>
+			<string>Respring</string>
+		</dict>
+	</array>
+	<key>title</key>
+	<string>Jynx17</string>
+</dict>
+</plist>

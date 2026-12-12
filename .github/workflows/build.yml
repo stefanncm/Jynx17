@@ -1,0 +1,51 @@
+name: Build roothide deb
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build tools
+        run: brew install ldid make xz dpkg
+
+      - name: Install RootHide Theos + iOS SDK
+        run: |
+          git clone --recursive --depth 1 https://github.com/roothide/theos.git "$HOME/theos"
+          git clone --depth 1 https://github.com/theos/sdks.git "$RUNNER_TEMP/sdks"
+          mkdir -p "$HOME/theos/sdks"
+          cp -R "$RUNNER_TEMP/sdks/iPhoneOS16.5.sdk" "$HOME/theos/sdks/"
+
+      - name: Stamp version into settings page
+        run: |
+          VER=$(grep '^Version:' control | awk '{print $2}')
+          sed -i '' "s/@VERSION@/$VER/" jynx17prefs/Resources/Root.plist
+
+      - name: Build
+        run: gmake package FINALPACKAGE=1 THEOS="$HOME/theos"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Jynx17-roothide
+          path: packages/*.deb
+
+      - name: Remove previous release (keep only the newest build)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release delete latest --cleanup-tag -y --repo "${{ github.repository }}" || true
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: Jynx17 (latest build)
+          body: Roothide build for iOS 17. Install with Sileo or Filza, keep Lynx 2 installed, then respring.
+          files: packages/*.deb
+          make_latest: true
