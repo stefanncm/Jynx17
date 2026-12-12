@@ -8,7 +8,7 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>iOS 17 replacements for Lynx 2's Lock Screen, Phone, SpringBoard and App Switcher options. Turn the same options OFF in Lynx 2. Respring after changing settings.</string>
+			<string>iOS 17 replacements for Lynx 2's Lock Screen, Phone, SpringBoard, App Switcher and Control Center options. Turn the same options OFF in Lynx 2. Respring after changing settings.</string>
 			<key>label</key>
 			<string>Jynx17</string>
 		</dict>
@@ -51,6 +51,16 @@
 			<string>App Switcher</string>
 			<key>plistName</key>
 			<string>AppSwitcher</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSLinkCell</string>
+			<key>detail</key>
+			<string>J17SubListController</string>
+			<key>label</key>
+			<string>Control Center</string>
+			<key>plistName</key>
+			<string>ControlCenter</string>
 		</dict>
 		<dict>
 			<key>cell</key>

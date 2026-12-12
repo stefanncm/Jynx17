@@ -1427,6 +1427,123 @@ static void InitAppSwitcher(void) {
          (IMP)new_Switcher_updateGrabber, (IMP *)&orig_Switcher_updateGrabber);
 }
 
+
+#pragma mark - Control Center
+
+// Hide Toggle Hints: the text that appears when a connectivity toggle changes
+static void (*orig_ccStatusUpdate)(id, SEL, id, id, BOOL);
+static void new_ccStatusUpdate(id self, SEL _cmd, id text, id subtitle, BOOL animated) {
+    if (B(@"hideCCHints")) return;
+    orig_ccStatusUpdate(self, _cmd, text, subtitle, animated);
+}
+static void (*orig_ccStatusLabel_layout)(UIView *, SEL);
+static void new_ccStatusLabel_layout(UIView *self, SEL _cmd) { orig_ccStatusLabel_layout(self, _cmd); if (B(@"hideCCHints")) Hide(self); }
+
+// Disable Completely: Control Center can't be opened
+static BOOL (*orig_allowsCC)(id, SEL, id *);
+static BOOL new_allowsCC(id self, SEL _cmd, id *explanation) {
+    if (B(@"disableCCGB")) return NO;
+    return orig_allowsCC(self, _cmd, explanation);
+}
+static void (*orig_ccPresent)(id, SEL, BOOL, id);
+static void new_ccPresent(id self, SEL _cmd, BOOL animated, id completion) {
+    if (B(@"disableCCGB")) {
+        static int cl = 0; if (cl < 3) { cl++; Log(@"control center: presentation blocked"); WriteReport(); }
+        if (completion) ((void (^)(void))completion)();
+        return;
+    }
+    orig_ccPresent(self, _cmd, animated, completion);
+}
+
+// Use Rounded Modules: circles for square tiles, capsules for wide ones (not when a module is expanded)
+static void RoundModuleView(UIView *v) {
+    CGSize sz = v.bounds.size;
+    if (sz.width < 20 || sz.height < 20 || (sz.width > 220 && sz.height > 220)) return; // skip expanded modules
+    CGFloat r = MIN(sz.width, sz.height) / 2;
+    if (v.layer.cornerRadius != r) { v.layer.cornerRadius = r; v.layer.cornerCurve = kCACornerCurveCircular; }
+    if (!v.clipsToBounds) v.clipsToBounds = YES;
+    for (UIView *sv in v.subviews) {
+        NSString *n = NSStringFromClass(sv.class);
+        if ([n containsString:@"Material"] || [n containsString:@"Background"]) {
+            if (sv.layer.cornerRadius != r) { sv.layer.cornerRadius = r; sv.layer.cornerCurve = kCACornerCurveCircular; }
+        }
+    }
+}
+static void (*orig_ccContainer_layout)(UIView *, SEL);
+static void new_ccContainer_layout(UIView *self, SEL _cmd) { orig_ccContainer_layout(self, _cmd); if (B(@"useRoundedCCModules")) RoundModuleView(self); }
+
+// Bluetooth & WiFi: really power off when turned off from Control Center
+static BOOL ControllerSelected(id ctl, BOOL *known) {
+    for (NSString *k in @[@"isSelected", @"selected"]) {
+        SEL sel = NSSelectorFromString(k);
+        if ([ctl respondsToSelector:sel]) { *known = YES; return ((BOOL (*)(id, SEL))objc_msgSend)(ctl, sel); }
+    }
+    id button = Get(ctl, @"button");
+    if ([button isKindOfClass:UIControl.class]) { *known = YES; return ((UIControl *)button).selected; }
+    *known = NO;
+    return NO;
+}
+static void PowerOffWiFi(void) {
+    Class c = objc_getClass("SBWiFiManager");
+    id m = c ? Call0(c, @"sharedInstance") : nil;
+    SEL set = NSSelectorFromString(@"setWiFiEnabled:");
+    if ([m respondsToSelector:set]) { ((void (*)(id, SEL, BOOL))objc_msgSend)(m, set, NO); Log(@"control center: Wi-Fi powered off"); }
+    else Log(@"control center: MISSING -[SBWiFiManager setWiFiEnabled:]");
+    WriteReport();
+}
+static void PowerOffBluetooth(void) {
+    Class c = objc_getClass("BluetoothManager");
+    id m = c ? Call0(c, @"sharedInstance") : nil;
+    BOOL did = NO;
+    if ([m respondsToSelector:NSSelectorFromString(@"setPowered:")]) { ((void (*)(id, SEL, BOOL))objc_msgSend)(m, NSSelectorFromString(@"setPowered:"), NO); did = YES; }
+    if ([m respondsToSelector:NSSelectorFromString(@"setEnabled:")]) { ((void (*)(id, SEL, BOOL))objc_msgSend)(m, NSSelectorFromString(@"setEnabled:"), NO); did = YES; }
+    Log(did ? @"control center: Bluetooth powered off" : @"control center: MISSING BluetoothManager power methods");
+    WriteReport();
+}
+static void (*orig_wifiTapped)(id, SEL, id, id);
+static void new_wifiTapped(id self, SEL _cmd, id sender, id event) {
+    BOOL known = NO, wasOn = ControllerSelected(self, &known);
+    orig_wifiTapped(self, _cmd, sender, event);
+    if (B(@"disableRadiosOnTap") && known && wasOn)
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ PowerOffWiFi(); });
+    else if (B(@"disableRadiosOnTap") && !known) { Log(@"control center: Wi-Fi button state unknown"); WriteReport(); }
+}
+static void (*orig_btTapped)(id, SEL, id, id);
+static void new_btTapped(id self, SEL _cmd, id sender, id event) {
+    BOOL known = NO, wasOn = ControllerSelected(self, &known);
+    orig_btTapped(self, _cmd, sender, event);
+    if (B(@"disableRadiosOnTap") && known && wasOn)
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ PowerOffBluetooth(); });
+    else if (B(@"disableRadiosOnTap") && !known) { Log(@"control center: Bluetooth button state unknown"); WriteReport(); }
+}
+
+// The connectivity module is a bundle that loads the first time Control Center opens: hook it then.
+static void TryHookCCModules(void) {
+    static BOOL statusDone, labelDone, containerDone, wifiDone, btDone;
+    if (!statusDone && objc_getClass("CCUIStatusLabelViewController"))
+        { Hook("CCUIStatusLabelViewController", NSSelectorFromString(@"updateStatusText:subtitle:animated:"), (IMP)new_ccStatusUpdate, (IMP *)&orig_ccStatusUpdate); statusDone = YES; }
+    if (!labelDone && objc_getClass("CCUIStatusLabel"))
+        { Hook("CCUIStatusLabel", @selector(layoutSubviews), (IMP)new_ccStatusLabel_layout, (IMP *)&orig_ccStatusLabel_layout); labelDone = YES; }
+    if (!containerDone && objc_getClass("CCUIContentModuleContentContainerView"))
+        { Hook("CCUIContentModuleContentContainerView", @selector(layoutSubviews), (IMP)new_ccContainer_layout, (IMP *)&orig_ccContainer_layout); containerDone = YES; }
+    if (!wifiDone && objc_getClass("CCUIConnectivityWifiViewController"))
+        { Hook("CCUIConnectivityWifiViewController", NSSelectorFromString(@"buttonTapped:forEvent:"), (IMP)new_wifiTapped, (IMP *)&orig_wifiTapped); wifiDone = YES; }
+    if (!btDone && objc_getClass("CCUIConnectivityBluetoothViewController"))
+        { Hook("CCUIConnectivityBluetoothViewController", NSSelectorFromString(@"buttonTapped:forEvent:"), (IMP)new_btTapped, (IMP *)&orig_btTapped); btDone = YES; }
+}
+static void CCImageAdded(const struct mach_header *mh, intptr_t slide) {
+    Dl_info info;
+    if (!dladdr(mh, &info) || !info.dli_fname || !strstr(info.dli_fname, "ControlCenter")) return;
+    dispatch_async(dispatch_get_main_queue(), ^{ TryHookCCModules(); WriteReport(); });
+}
+
+static void InitControlCenter(void) {
+    HookAnywhere(NSSelectorFromString(@"_allowsCapabilityControlCenterWithExplanation:"), kSBImages(), (IMP)new_allowsCC, (IMP *)&orig_allowsCC);
+    Hook("SBControlCenterController", NSSelectorFromString(@"presentAnimated:withCompletionHandler:"), (IMP)new_ccPresent, (IMP *)&orig_ccPresent);
+    TryHookCCModules();
+    _dyld_register_func_for_add_image(CCImageAdded);
+}
+
 #pragma mark - Class probe (helps fix the next round)
 
 static void ProbeClasses(NSArray *imageHints, NSString *pattern) {
@@ -1495,7 +1612,7 @@ __attribute__((constructor)) static void Jynx17Init(void) {
         NSString *bid = NSBundle.mainBundle.bundleIdentifier;
         gIsSpringBoard = [bid isEqualToString:@"com.apple.springboard"];
         LoadPrefs();
-        Log(@"Jynx17 1.0.0 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
+        Log(@"Jynx17 1.1.0 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
         Log(@"hideVoicemailTab=%d hideThirdPartyCalls=%d", B(@"hideVoicemailTab"), B(@"hideThirdPartyCalls"));
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, PrefsChanged,
                                         CFSTR("com.local.jynx17/prefs.changed"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
@@ -1515,6 +1632,7 @@ __attribute__((constructor)) static void Jynx17Init(void) {
             InitSpringBoard();
             InitSpringBoardSection();
             InitAppSwitcher();
+            InitControlCenter();
             if (B(@"replaceDictationKey")) InitKeyboard();
         }
         else {
@@ -1528,8 +1646,8 @@ __attribute__((constructor)) static void Jynx17Init(void) {
 
         if (gIsSpringBoard) {
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(15 * NSEC_PER_SEC)), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-                ProbeSelectors(@[@"SpringBoard"],
-                               @"(deleteAppLayout|removeAppLayout|killApp|quitApp|recentAppLayouts|MainSwitcherVisible|AnySwitcherVisible|dismissMainSwitcher|nowPlayingApplication)");
+                ProbeSelectors(@[@"ControlCenter", @"SpringBoard"],
+                               @"(buttonTapped|updateStatusText|ControlCenterWithExplanation|presentAnimated:withCompletionHandler|setWiFiEnabled|setPowered)");
                 WriteReport();
             });
         } else {
