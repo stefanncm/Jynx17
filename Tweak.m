@@ -1455,10 +1455,10 @@ static void new_ccPresent(id self, SEL _cmd, BOOL animated, id completion) {
     orig_ccPresent(self, _cmd, animated, completion);
 }
 
-// Use Rounded Modules: circles for square tiles, capsules for wide ones (not when a module is expanded)
+// Use Rounded Modules: circles for square tiles, capsules for wide ones, also while expanded
 static void RoundModuleView(UIView *v) {
     CGSize sz = v.bounds.size;
-    if (sz.width < 20 || sz.height < 20 || (sz.width > 220 && sz.height > 220)) return; // skip expanded modules
+    if (sz.width < 20 || sz.height < 20) return; // rounded in every state, expanded (long press) included
     CGFloat r = MIN(sz.width, sz.height) / 2;
     if (v.layer.cornerRadius != r) { v.layer.cornerRadius = r; v.layer.cornerCurve = kCACornerCurveCircular; }
     if (!v.clipsToBounds) v.clipsToBounds = YES;
