@@ -1982,7 +1982,7 @@ static NSString *CatName(int c) {
 }
 
 static UIImage *CatIcon(int c) {
-    NSString *sym[3] = { @"wrench.and.screwdriver.fill", @"square.grid.2x2.fill", @"gearshape.2.fill" };
+    NSString *sym[3] = { @"puzzlepiece.extension.fill", @"square.grid.2x2.fill", @"gearshape.fill" };
     UIColor *bg[3] = { UIColor.systemOrangeColor, UIColor.systemBlueColor, UIColor.systemGrayColor };
     CGFloat size = 29;
     NSString *symbol = sym[c];
@@ -2012,25 +2012,6 @@ static BOOL SpecIsTweak(id spec) {
     return NO;
 }
 
-// 1 = App Store (user) app, 2 = system app, 0 = not an app
-static int SpecAppKind(id spec) {
-    NSDictionary *pr = [spec respondsToSelector:@selector(properties)] ? [spec performSelector:@selector(properties)] : nil;
-    NSMutableArray *ids = [NSMutableArray array];
-    for (NSString *k in @[@"appIDForLazyIcon", @"bundleID", @"BundleID", @"applicationBundleIdentifier"])
-        if ([pr[k] isKindOfClass:NSString.class]) [ids addObject:pr[k]];
-    NSString *ident = [spec respondsToSelector:@selector(identifier)] ? [spec performSelector:@selector(identifier)] : nil;
-    if ([ident isKindOfClass:NSString.class] && [ident containsString:@"."]) [ids addObject:ident];
-    Class LSP = objc_getClass("LSApplicationProxy");
-    for (NSString *bid in ids) {
-        id proxy = ((id (*)(id, SEL, id))objc_msgSend)(LSP, @selector(applicationProxyForIdentifier:), bid);
-        NSURL *url = [proxy respondsToSelector:@selector(bundleURL)] ? [proxy performSelector:@selector(bundleURL)] : nil;
-        if (!url.path.length) continue;
-        BOOL userPath = [url.path containsString:@"/containers/Bundle/Application/"];
-        return (userPath && ![bid hasPrefix:@"com.apple."]) ? 1 : 2;
-    }
-    return 0;
-}
-
 static BOOL SpecIsOurs(id spec) {
     if (![spec respondsToSelector:@selector(propertyForKey:)]) return NO;
     return [[spec performSelector:@selector(propertyForKey:) withObject:kJ17Cat] boolValue];
@@ -2054,22 +2035,24 @@ static void OrganizeSettings(id ctrl) {
             if (!group.count) return;
             id header = SpecIsGroup(group.firstObject) ? group.firstObject : nil;
             NSArray *items = header ? [group subarrayWithRange:NSMakeRange(1, group.count - 1)] : [group copy];
-            int systemCount = 0;
-            NSMutableArray *kinds = [NSMutableArray array];
+            NSString *gid = header && [header respondsToSelector:@selector(identifier)] ? [header performSelector:@selector(identifier)] : nil;
+            // Apple's group IDs on the Settings main page (iOS 16/17)
+            BOOL appsGroup = [gid isEqualToString:@"THIRD_PARTY_GROUP"];
+            BOOL systemGroup = [@[@"ACCOUNTS_GROUP", @"MEDIA_GROUP", @"VIDEO_SUBSCRIBER_GROUP"] containsObject:gid ?: @""];
             for (id sp in items) {
-                int k = SpecIsOurs(sp) ? -1 : SpecIsTweak(sp) ? 10 : SpecAppKind(sp);
-                if (k == 2) systemCount++;
-                [kinds addObject:@(k)];
+                NSString *sid = [sp respondsToSelector:@selector(identifier)] ? [sp performSelector:@selector(identifier)] : nil;
+                if ([@[@"STORE", @"PASSBOOK"] containsObject:sid ?: @""]) systemGroup = YES; // App Store + Wallet group
             }
             NSMutableArray *stay = [NSMutableArray array];
-            for (NSUInteger i = 0; i < items.count; i++) {
-                int k = [kinds[i] intValue];
-                int cat = k == 10 ? 0 : k == 1 ? 1 : k == 2 ? 2 : (k == 0 && systemCount >= 2) ? 2 : -1;
-                if (k == -1) continue; // our own links: rebuilt below
-                if (cat < 0) { [stay addObject:items[i]]; continue; }
-                if (![gCatSpecs[cat] containsObject:items[i]]) [gCatSpecs[cat] addObject:items[i]];
+            for (id sp in items) {
+                if (SpecIsOurs(sp)) continue; // our own links: rebuilt below
+                int cat = SpecIsTweak(sp) ? 0 : appsGroup ? 1 : systemGroup ? 2 : -1;
+                if (cat < 0) { [stay addObject:sp]; continue; }
+                if (![gCatSpecs[cat] containsObject:sp]) [gCatSpecs[cat] addObject:sp];
                 moved = YES;
             }
+            // keep the third-party group header: iOS inserts App Store apps after it later
+            if (appsGroup && header && !stay.count) { [kept addObject:header]; [group removeAllObjects]; return; }
             if (stay.count) { if (header) [kept addObject:header]; [kept addObjectsFromArray:stay]; }
             else if (header && !items.count) [kept addObject:header]; // empty group from Apple: leave it
             [group removeAllObjects];
@@ -2099,8 +2082,16 @@ static void OrganizeSettings(id ctrl) {
             [link performSelector:@selector(setIdentifier:) withObject:[NSString stringWithFormat:@"J17_CAT_%d", c]];
             [links addObject:link];
         }
-        NSUInteger at = 0;
-        for (NSUInteger i = 1; i < kept.count; i++) if (SpecIsGroup(kept[i])) { at = i; break; }
+        // right after the Apple Account group if we can find it, else after the first group
+        NSUInteger at = 0, acct = NSNotFound;
+        for (NSUInteger i = 0; i < kept.count; i++) {
+            if (!SpecIsGroup(kept[i])) continue;
+            NSString *gid = [kept[i] respondsToSelector:@selector(identifier)] ? [kept[i] performSelector:@selector(identifier)] : nil;
+            if ([gid isEqualToString:@"APPLE_ACCOUNT_GROUP"] || [gid isEqualToString:@"PRIMARY_APPLE_ACCOUNT_GROUP"]) acct = i;
+        }
+        NSUInteger from = acct != NSNotFound ? acct : 0;
+        for (NSUInteger i = from + 1; i < kept.count; i++) if (SpecIsGroup(kept[i])) { at = i; break; }
+        if (!at) at = kept.count;
         if (links.count > 1) [kept insertObjects:links atIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(at, links.count)]];
         if ([ctrl respondsToSelector:@selector(setSpecifiers:)]) [ctrl performSelector:@selector(setSpecifiers:) withObject:kept];
         else { [ctrl setValue:kept forKey:@"_specifiers"]; }
@@ -2131,6 +2122,10 @@ static void (*orig_Prefs_insertC2)(id, SEL, id, NSInteger, BOOL);
 static void new_Prefs_insertC2(id self, SEL _cmd, id specs, NSInteger idx, BOOL anim) { orig_Prefs_insertC2(self, _cmd, specs, idx, anim); ScheduleOrganize(self); }
 static void (*orig_Prefs_addSpecs)(id, SEL, id, BOOL);
 static void new_Prefs_addSpecs(id self, SEL _cmd, id specs, BOOL anim) { orig_Prefs_addSpecs(self, _cmd, specs, anim); ScheduleOrganize(self); }
+static void (*orig_Prefs_insertMoved)(id, SEL, BOOL);
+static void new_Prefs_insertMoved(id self, SEL _cmd, BOOL anim) { orig_Prefs_insertMoved(self, _cmd, anim); ScheduleOrganize(self); }
+static void (*orig_Prefs_insertOrdered)(id, SEL, id, BOOL);
+static void new_Prefs_insertOrdered(id self, SEL _cmd, id spec, BOOL anim) { orig_Prefs_insertOrdered(self, _cmd, spec, anim); ScheduleOrganize(self); }
 static void (*orig_Prefs_viewWillAppear)(id, SEL, BOOL);
 static void new_Prefs_viewWillAppear(id self, SEL _cmd, BOOL a) { orig_Prefs_viewWillAppear(self, _cmd, a); ScheduleOrganize(self); }
 
@@ -2180,6 +2175,10 @@ static void InitSettingsGroups(void) {
     if (rc && class_getInstanceMethod(rc, s1)) MSHookMessageEx(rc, s1, (IMP)new_Prefs_insertC1, (IMP *)&orig_Prefs_insertC1);
     if (rc && class_getInstanceMethod(rc, s2)) MSHookMessageEx(rc, s2, (IMP)new_Prefs_insertC2, (IMP *)&orig_Prefs_insertC2);
     if (rc && class_getInstanceMethod(rc, s3)) MSHookMessageEx(rc, s3, (IMP)new_Prefs_addSpecs, (IMP *)&orig_Prefs_addSpecs);
+    SEL s4 = @selector(insertMovedThirdPartySpecifiersAnimated:);
+    SEL s5 = @selector(insertOrderedSpecifier:animated:);
+    if (rc && class_getInstanceMethod(rc, s4)) MSHookMessageEx(rc, s4, (IMP)new_Prefs_insertMoved, (IMP *)&orig_Prefs_insertMoved);
+    if (rc && class_getInstanceMethod(rc, s5)) MSHookMessageEx(rc, s5, (IMP)new_Prefs_insertOrdered, (IMP *)&orig_Prefs_insertOrdered);
 }
 
 #pragma mark - Miscellaneous: WhatsApp tabs and floating buttons
