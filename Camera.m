@@ -1,3 +1,6 @@
+// Orbit17 - Copyright (C) 2026 stefanncm
+// Licensed under the GNU General Public License v3.0 or later. See LICENSE.
+
 // Orbit17Camera: blocks the camera shutter sound inside the background camera services
 // (cameracaptured, mediaserverd). Foundation + AudioToolbox only, no UIKit.
 #import <Foundation/Foundation.h>

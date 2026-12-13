@@ -1,3 +1,6 @@
+// Orbit17 - Copyright (C) 2026 stefanncm
+// Licensed under the GNU General Public License v3.0 or later. See LICENSE.
+
 // orbit17helper: does a userspace reboot for the Orbit17 settings page.
 // Installed setuid root; only accepts the single argument "userspace".
 #include <spawn.h>

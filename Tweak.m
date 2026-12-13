@@ -1,3 +1,6 @@
+// Orbit17 - Copyright (C) 2026 stefanncm
+// Licensed under the GNU General Public License v3.0 or later. See LICENSE.
+
 // Orbit17 - iOS 17 replacement hooks for Lynx 2 "Phone" and "Lockscreen" options.
 // Has its own settings page (Settings > Orbit17, domain com.local.orbit17).
 // Every hook checks that the class/method exists first, so a missing class on

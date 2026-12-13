@@ -1,3 +1,6 @@
+// Orbit17 - Copyright (C) 2026 stefanncm
+// Licensed under the GNU General Public License v3.0 or later. See LICENSE.
+
 // Settings controller for Orbit17.
 // Built at runtime as a subclass of PSListController, so the build doesn't need
 // the private Preferences framework (Settings has already loaded it).
