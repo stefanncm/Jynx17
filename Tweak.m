@@ -2080,14 +2080,14 @@ static void OrganizeSettings(id ctrl) {
         NSMutableArray *existing = [NSMutableArray array];
         for (id sp in cur) if (SpecIsOurs(sp)) [existing addObject:sp];
         if (existing.count) {
-            NSUInteger firstOurs = [cur indexOfObject:existing.firstObject];
-            NSUInteger at = 0; // count specifiers that stayed before our block
-            for (NSUInteger i = 0; i < firstOurs; i++) if ([kept containsObject:cur[i]]) at++;
-            [kept insertObjects:existing atIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(MIN(at, kept.count), existing.count)]];
-            if ([ctrl respondsToSelector:@selector(setSpecifiers:)]) [ctrl performSelector:@selector(setSpecifiers:) withObject:kept];
-            else [ctrl setValue:kept forKey:@"_specifiers"];
-            UITableView *tv = [ctrl respondsToSelector:@selector(table)] ? [ctrl performSelector:@selector(table)] : nil;
-            [UIView performWithoutAnimation:^{ [tv reloadData]; }];
+            // links already on screen: only remove the rows that moved, one by one and without reloading
+            // the table, so Apple's own animations (like the Family row sliding in) stay smooth
+            NSMutableArray *gone = [NSMutableArray array];
+            for (id sp in cur) if (!SpecIsOurs(sp) && ![kept containsObject:sp]) [gone addObject:sp];
+            SEL rm = @selector(removeSpecifier:animated:);
+            for (id sp in gone) {
+                if ([ctrl respondsToSelector:rm]) ((void (*)(id, SEL, id, BOOL))objc_msgSend)(ctrl, rm, sp, NO);
+            }
             return;
         }
         id hdr = ((id (*)(id, SEL))objc_msgSend)(PSS, @selector(emptyGroupSpecifier));
