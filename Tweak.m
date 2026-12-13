@@ -1669,15 +1669,17 @@ static BOOL ShouldConfirmDial(id req, NSString **title, NSString **target) {
 static void (*orig_launchForDial)(id, SEL, id, id);
 static void new_launchForDial(id self, SEL _cmd, id req, id completion) {
     NSString *title = nil, *target = nil;
+    id comp = [completion copy];   // the caller's completion can be a stack block: copy before keeping it
     if (ShouldConfirmDial(req, &title, &target) &&
-        ConfirmCall(title, target, ^{ orig_launchForDial(self, _cmd, req, completion); })) return;
+        ConfirmCall(title, target, ^{ orig_launchForDial(self, _cmd, req, comp); })) return;
     orig_launchForDial(self, _cmd, req, completion);
 }
 static void (*orig_dialCompletion)(id, SEL, id, id);
 static void new_dialCompletion(id self, SEL _cmd, id req, id completion) {
     NSString *title = nil, *target = nil;
+    id comp = [completion copy];
     if (ShouldConfirmDial(req, &title, &target) &&
-        ConfirmCall(title, target, ^{ orig_dialCompletion(self, _cmd, req, completion); })) return;
+        ConfirmCall(title, target, ^{ orig_dialCompletion(self, _cmd, req, comp); })) return;
     orig_dialCompletion(self, _cmd, req, completion);
 }
 static id (*orig_dial)(id, SEL, id);
@@ -1710,19 +1712,22 @@ static void (*orig_cxRequest)(id, SEL, id, id);
 static void new_cxRequest(id self, SEL _cmd, id transaction, id completion) {
     NSArray *actions = Call0(transaction, @"actions");
     NSString *title = [actions isKindOfClass:NSArray.class] ? WhatsAppTitle(actions) : nil;
-    if (title && ConfirmCall(title, nil, ^{ orig_cxRequest(self, _cmd, transaction, completion); })) return;
+    id comp = [completion copy];
+    if (title && ConfirmCall(title, nil, ^{ orig_cxRequest(self, _cmd, transaction, comp); })) return;
     orig_cxRequest(self, _cmd, transaction, completion);
 }
 static void (*orig_cxRequestAction)(id, SEL, id, id);
 static void new_cxRequestAction(id self, SEL _cmd, id action, id completion) {
     NSString *title = action ? WhatsAppTitle(@[action]) : nil;
-    if (title && ConfirmCall(title, nil, ^{ orig_cxRequestAction(self, _cmd, action, completion); })) return;
+    id comp = [completion copy];
+    if (title && ConfirmCall(title, nil, ^{ orig_cxRequestAction(self, _cmd, action, comp); })) return;
     orig_cxRequestAction(self, _cmd, action, completion);
 }
 static void (*orig_cxRequestActions)(id, SEL, id, id);
 static void new_cxRequestActions(id self, SEL _cmd, id actions, id completion) {
     NSString *title = [actions isKindOfClass:NSArray.class] ? WhatsAppTitle(actions) : nil;
-    if (title && ConfirmCall(title, nil, ^{ orig_cxRequestActions(self, _cmd, actions, completion); })) return;
+    id comp = [completion copy];
+    if (title && ConfirmCall(title, nil, ^{ orig_cxRequestActions(self, _cmd, actions, comp); })) return;
     orig_cxRequestActions(self, _cmd, actions, completion);
 }
 
@@ -1789,7 +1794,7 @@ __attribute__((constructor)) static void Jynx17Init(void) {
         NSString *bid = NSBundle.mainBundle.bundleIdentifier;
         gIsSpringBoard = [bid isEqualToString:@"com.apple.springboard"];
         LoadPrefs();
-        Log(@"Jynx17 1.3.0 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
+        Log(@"Jynx17 1.3.1 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
         Log(@"hideVoicemailTab=%d hideThirdPartyCalls=%d", B(@"hideVoicemailTab"), B(@"hideThirdPartyCalls"));
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, PrefsChanged,
                                         CFSTR("com.local.jynx17/prefs.changed"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
