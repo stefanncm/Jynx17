@@ -1959,42 +1959,87 @@ static void new_waSetVCs1(UITabBarController *self, SEL _cmd, NSArray *vcs) {
     orig_waSetVCs1(self, _cmd, WAFilterTabs(vcs));
 }
 
-// Floating buttons on the chat list, matched by accessibility name or class name
-static NSString *WAViewDescription(UIView *v) {
-    NSString *label = v.accessibilityLabel ?: @"";
-    NSString *ident = v.accessibilityIdentifier ?: @"";
-    return [NSString stringWithFormat:@"%@ %@ %@", NSStringFromClass(v.class), label, ident];
-}
-static BOOL WAIsMetaAI(NSString *d) {
-    return [d rangeOfString:@"Meta AI" options:NSCaseInsensitiveSearch].location != NSNotFound
-        || [d rangeOfString:@"MetaAI" options:NSCaseInsensitiveSearch].location != NSNotFound;
-}
-static BOOL WAIsAICharacter(NSString *d) {
-    if (WAIsMetaAI(d)) return NO;
-    for (NSString *k in @[@"AI Studio", @"AIStudio", @"Character", @"Imagine", @"Persona", @"Bot"])
-        if ([d rangeOfString:k options:NSCaseInsensitiveSearch].location != NSNotFound) return YES;
+// Floating AI buttons: WAAIFloatingActionButton.FloatingActionButtonView (both buttons use this class).
+// "Muse" (AI character) has a MuseFABAvatarFramesView inside / label "Meet Muse..."; the purple one is "Meta AI".
+static BOOL WAHasSubviewClass(UIView *v, NSString *part, int depth) {
+    if (depth > 3) return NO;
+    for (UIView *sv in v.subviews) {
+        if ([NSStringFromClass(sv.class) containsString:part]) return YES;
+        if (WAHasSubviewClass(sv, part, depth + 1)) return YES;
+    }
     return NO;
 }
-static BOOL WAShouldHide(UIView *v) {
-    CGSize sz = v.bounds.size;
-    if (sz.width < 30 || sz.height < 30 || sz.width > 120 || sz.height > 120) return NO;   // floating-button sized only
-    NSString *d = WAViewDescription(v);
-    return (B(@"hideWAMetaAI") && WAIsMetaAI(d)) || (B(@"hideWAAIButton") && WAIsAICharacter(d));
+static BOOL WAIsMuse(UIView *v) {
+    NSString *label = v.accessibilityLabel ?: @"";
+    return WAHasSubviewClass(v, @"Muse", 0) || [label rangeOfString:@"Muse" options:NSCaseInsensitiveSearch].location != NSNotFound;
+}
+static BOOL WAShouldHideFAB(UIView *v) {
+    if (WAIsMuse(v)) return B(@"hideWAAIButton");
+    NSString *d = [NSString stringWithFormat:@"%@ %@", v.accessibilityLabel ?: @"", v.accessibilityIdentifier ?: @""];
+    BOOL meta = [d rangeOfString:@"Meta AI" options:NSCaseInsensitiveSearch].location != NSNotFound
+             || [d rangeOfString:@"MetaAI" options:NSCaseInsensitiveSearch].location != NSNotFound;
+    return meta && B(@"hideWAMetaAI");
 }
 static void WAHide(UIView *v) {
     if (!v.hidden) v.hidden = YES;
     if (v.alpha != 0) v.alpha = 0;
     if (v.userInteractionEnabled) v.userInteractionEnabled = NO;
 }
-static void (*orig_waView_didMove)(UIView *, SEL);
-static void new_waView_didMove(UIView *self, SEL _cmd) {
-    orig_waView_didMove(self, _cmd);
-    if (self.window && WAShouldHide(self)) WAHide(self);
+static void HookWAFABClass(Class c) {
+    // layoutSubviews and didMoveToWindow: re-check every time (the names are set after the view appears)
+    for (NSString *selName in @[@"layoutSubviews", @"didMoveToWindow"]) {
+        SEL sel = NSSelectorFromString(selName);
+        IMP *slot = calloc(1, sizeof(IMP));
+        IMP imp = imp_implementationWithBlock(^(UIView *self) {
+            ((void (*)(id, SEL))*slot)(self, sel);
+            if (WAShouldHideFAB(self)) WAHide(self);
+        });
+        MSHookMessageEx(c, sel, imp, slot);
+    }
+    // WhatsApp animates these buttons in and out: keep hidden ones hidden
+    SEL setHidden = @selector(setHidden:);
+    IMP *hslot = calloc(1, sizeof(IMP));
+    IMP himp = imp_implementationWithBlock(^(UIView *self, BOOL h) {
+        ((void (*)(id, SEL, BOOL))*hslot)(self, setHidden, (h || WAShouldHideFAB(self)));
+    });
+    MSHookMessageEx(c, setHidden, himp, hslot);
+    SEL setAlpha = @selector(setAlpha:);
+    IMP *aslot = calloc(1, sizeof(IMP));
+    IMP aimp = imp_implementationWithBlock(^(UIView *self, CGFloat al) {
+        ((void (*)(id, SEL, CGFloat))*aslot)(self, setAlpha, WAShouldHideFAB(self) ? 0 : al);
+    });
+    MSHookMessageEx(c, setAlpha, aimp, aslot);
+    Log(@"hooked %@ (WhatsApp AI buttons)", NSStringFromClass(c));
 }
-static void (*orig_waView_layout)(UIView *, SEL);
-static void new_waView_layout(UIView *self, SEL _cmd) {
-    orig_waView_layout(self, _cmd);
-    if (self.window && WAShouldHide(self)) WAHide(self);
+static void TryHookWA(void) {
+    static BOOL fabDone;
+    if (!fabDone) {
+        Class c = objc_getClass("WAAIFloatingActionButton.FloatingActionButtonView");
+        if (c) { HookWAFABClass(c); fabDone = YES; }
+    }
+}
+static void WAImageAdded(const struct mach_header *mh, intptr_t slide) {
+    Dl_info info;
+    if (!dladdr(mh, &info) || !info.dli_fname || !strstr(info.dli_fname, "WhatsApp")) return;
+    dispatch_async(dispatch_get_main_queue(), ^{ TryHookWA(); });
+}
+
+// Tab bar fallback: drop the Updates / Communities buttons from the tab bar itself
+static NSArray *WAFilterTabItems(NSArray *items) {
+    NSMutableArray *keep = [NSMutableArray array];
+    for (UITabBarItem *it in items) {
+        NSString *t = it.title ?: @"";
+        NSString *ident = it.accessibilityIdentifier ?: @"";
+        BOOL updates = [t caseInsensitiveCompare:@"Updates"] == NSOrderedSame || [ident rangeOfString:@"Updates" options:NSCaseInsensitiveSearch].location != NSNotFound;
+        BOOL comm = [t caseInsensitiveCompare:@"Communities"] == NSOrderedSame || [ident rangeOfString:@"Communit" options:NSCaseInsensitiveSearch].location != NSNotFound;
+        if ((updates && B(@"hideWAUpdatesTab")) || (comm && B(@"hideWACommunitiesTab"))) continue;
+        [keep addObject:it];
+    }
+    return keep.count ? keep : items;
+}
+static void (*orig_waTabBarSetItems)(UITabBar *, SEL, NSArray *, BOOL);
+static void new_waTabBarSetItems(UITabBar *self, SEL _cmd, NSArray *items, BOOL animated) {
+    orig_waTabBarSetItems(self, _cmd, WAFilterTabItems(items), animated);
 }
 
 // "Find WhatsApp Buttons": list button-sized views on the right side of the screen
@@ -2033,10 +2078,11 @@ static void InitWhatsApp(void) {
     if (B(@"hideWAUpdatesTab") || B(@"hideWACommunitiesTab")) {
         Hook("UITabBarController", @selector(setViewControllers:animated:), (IMP)new_waSetVCs, (IMP *)&orig_waSetVCs);
         Hook("UITabBarController", @selector(setViewControllers:), (IMP)new_waSetVCs1, (IMP *)&orig_waSetVCs1);
+        Hook("UITabBar", @selector(setItems:animated:), (IMP)new_waTabBarSetItems, (IMP *)&orig_waTabBarSetItems);
     }
     if (B(@"hideWAMetaAI") || B(@"hideWAAIButton")) {
-        Hook("UIView", @selector(didMoveToWindow), (IMP)new_waView_didMove, (IMP *)&orig_waView_didMove);
-        Hook("UIControl", @selector(layoutSubviews), (IMP)new_waView_layout, (IMP *)&orig_waView_layout);
+        TryHookWA();
+        _dyld_register_func_for_add_image(WAImageAdded);
     }
     if (B(@"findWAButtons"))
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ WAShowButtonList(); });
@@ -2084,7 +2130,7 @@ __attribute__((constructor)) static void Jynx17Init(void) {
         NSString *bid = NSBundle.mainBundle.bundleIdentifier;
         gIsSpringBoard = [bid isEqualToString:@"com.apple.springboard"];
         LoadPrefs();
-        Log(@"Jynx17 1.5.0 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
+        Log(@"Jynx17 1.5.1 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
         Log(@"hideVoicemailTab=%d hideThirdPartyCalls=%d", B(@"hideVoicemailTab"), B(@"hideThirdPartyCalls"));
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, PrefsChanged,
                                         CFSTR("com.local.jynx17/prefs.changed"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
