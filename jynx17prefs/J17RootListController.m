@@ -269,6 +269,32 @@ static void J17_restorePrefs(UIViewController *self, SEL _cmd) {
     [self presentViewController:sheet animated:YES completion:nil];
 }
 
+static void J17DoReset(UIViewController *self) {
+    for (NSString *k in J17CurrentPrefs())
+        CFPreferencesSetValue((__bridge CFStringRef)k, NULL, J17_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    CFPreferencesSynchronize(J17_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), CFSTR("com.local.jynx17/prefs.changed"), NULL, NULL, true);
+    if ([self respondsToSelector:NSSelectorFromString(@"reloadSpecifiers")])
+        ((void (*)(id, SEL))objc_msgSend)(self, NSSelectorFromString(@"reloadSpecifiers"));
+    UIAlertController *done = [UIAlertController alertControllerWithTitle:@"Settings Reset"
+        message:@"All switches are off and every option is back to its default. Respring now?" preferredStyle:UIAlertControllerStyleAlert];
+    [done addAction:[UIAlertAction actionWithTitle:@"Later" style:UIAlertActionStyleCancel handler:nil]];
+    [done addAction:[UIAlertAction actionWithTitle:@"Respring" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *y) {
+        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), CFSTR("com.local.jynx17/respring"), NULL, NULL, true);
+    }]];
+    [self presentViewController:done animated:YES completion:nil];
+}
+
+static void J17_resetPrefs(UIViewController *self, SEL _cmd) {
+    if (!J17CurrentPrefs().count) { J17Alert(self, @"Reset", @"Everything is already at the default settings."); return; }
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Reset All Settings"
+        message:@"Turn every switch off and set every option back to its default? This can't be undone unless you have a backup."
+        preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Reset" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x) { J17DoReset(self); }]];
+    [self presentViewController:a animated:YES completion:nil];
+}
+
 static void J17_viewDidLoad(UIViewController *self, SEL _cmd) {
     if (sSuperViewDidLoad) ((void (*)(id, SEL))sSuperViewDidLoad)(self, _cmd);
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Respring"
@@ -286,6 +312,7 @@ static void J17MakeClass(const char *name, Class base) {
     class_addMethod(c, NSSelectorFromString(@"respring"), (IMP)J17_respring, "v@:");
     class_addMethod(c, NSSelectorFromString(@"backupPrefs"), (IMP)J17_backupPrefs, "v@:");
     class_addMethod(c, NSSelectorFromString(@"restorePrefs"), (IMP)J17_restorePrefs, "v@:");
+    class_addMethod(c, NSSelectorFromString(@"resetPrefs"), (IMP)J17_resetPrefs, "v@:");
     objc_registerClassPair(c);
 }
 

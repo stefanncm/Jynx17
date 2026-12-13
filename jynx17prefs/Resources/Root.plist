@@ -125,6 +125,16 @@
 			<string>Restore Settings</string>
 		</dict>
 		<dict>
+			<key>action</key>
+			<string>resetPrefs</string>
+			<key>cell</key>
+			<string>PSButtonCell</string>
+			<key>isDestructive</key>
+			<true/>
+			<key>label</key>
+			<string>Reset All Settings</string>
+		</dict>
+		<dict>
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
