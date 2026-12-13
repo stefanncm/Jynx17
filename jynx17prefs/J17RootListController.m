@@ -6,6 +6,8 @@
 #import <objc/runtime.h>
 #import <objc/message.h>
 #import <dlfcn.h>
+#import <spawn.h>
+#import <sys/wait.h>
 
 static IMP sSuperViewDidLoad;
 
@@ -154,6 +156,44 @@ static void J17Alert(UIViewController *vc, NSString *title, NSString *msg) {
     [vc presentViewController:a animated:YES completion:nil];
 }
 
+
+// Userspace reboot through the setuid helper installed with the tweak.
+static NSString *J17HelperPath(void) {
+    Dl_info info;
+    if (dladdr((const void *)&J17HelperPath, &info) && info.dli_fname) {
+        NSString *me = @(info.dli_fname);
+        NSRange r = [me rangeOfString:@"/Library/PreferenceBundles/"];
+        if (r.location != NSNotFound) return [[me substringToIndex:r.location] stringByAppendingString:@"/usr/libexec/jynx17helper"];
+    }
+    return @"/usr/libexec/jynx17helper";
+}
+static void J17UserspaceReboot(UIViewController *self) {
+    NSString *path = J17HelperPath();
+    const char *p = path.fileSystemRepresentation;
+    char *argv[] = { (char *)p, "userspace", NULL };
+    pid_t pid;
+    int err = posix_spawn(&pid, p, NULL, NULL, argv, NULL);
+    if (err == 0) {
+        // if we're still alive after a few seconds the reboot didn't happen
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            int st = 0;
+            waitpid(pid, &st, 0);
+            dispatch_async(dispatch_get_main_queue(), ^{
+                J17Alert(self, @"Userspace Reboot Failed",
+                         [NSString stringWithFormat:@"The reboot helper couldn't do it (code %d). Open the Dopamine app and use Reboot Userspace instead.", WIFEXITED(st) ? WEXITSTATUS(st) : -1]);
+            });
+        });
+    } else {
+        J17Alert(self, @"Userspace Reboot Failed", @"The reboot helper couldn't start. Open the Dopamine app and use Reboot Userspace instead.");
+    }
+}
+static void J17AskUserspaceReboot(UIViewController *self, NSString *title, NSString *msg) {
+    UIAlertController *done = [UIAlertController alertControllerWithTitle:title message:msg preferredStyle:UIAlertControllerStyleAlert];
+    [done addAction:[UIAlertAction actionWithTitle:@"Later" style:UIAlertActionStyleCancel handler:nil]];
+    [done addAction:[UIAlertAction actionWithTitle:@"Userspace Reboot" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *y) { J17UserspaceReboot(self); }]];
+    [self presentViewController:done animated:YES completion:nil];
+}
+
 static void J17_backupPrefs(UIViewController *self, SEL _cmd) {
     NSMutableDictionary *prefs = [J17CurrentPrefs() mutableCopy];
     if (!prefs.count) { J17Alert(self, @"Backup", @"There are no Jynx17 settings to back up yet."); return; }
@@ -206,13 +246,7 @@ static void J17ApplyBackup(UIViewController *self, NSDictionary *backup, NSStrin
         CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), CFSTR("com.local.jynx17/prefs.changed"), NULL, NULL, true);
         if ([self respondsToSelector:NSSelectorFromString(@"reloadSpecifiers")])
             ((void (*)(id, SEL))objc_msgSend)(self, NSSelectorFromString(@"reloadSpecifiers"));
-        UIAlertController *done = [UIAlertController alertControllerWithTitle:@"Settings Restored"
-            message:@"Respring now so every setting takes effect?" preferredStyle:UIAlertControllerStyleAlert];
-        [done addAction:[UIAlertAction actionWithTitle:@"Later" style:UIAlertActionStyleCancel handler:nil]];
-        [done addAction:[UIAlertAction actionWithTitle:@"Respring" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *y) {
-            CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), CFSTR("com.local.jynx17/respring"), NULL, NULL, true);
-        }]];
-        [self presentViewController:done animated:YES completion:nil];
+        J17AskUserspaceReboot(self, @"Settings Restored", @"Some settings (like the camera shutter) only take effect after a userspace reboot. Do it now?");
     }]];
     [self presentViewController:a animated:YES completion:nil];
 }
@@ -276,13 +310,7 @@ static void J17DoReset(UIViewController *self) {
     CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), CFSTR("com.local.jynx17/prefs.changed"), NULL, NULL, true);
     if ([self respondsToSelector:NSSelectorFromString(@"reloadSpecifiers")])
         ((void (*)(id, SEL))objc_msgSend)(self, NSSelectorFromString(@"reloadSpecifiers"));
-    UIAlertController *done = [UIAlertController alertControllerWithTitle:@"Settings Reset"
-        message:@"All switches are off and every option is back to its default. Respring now?" preferredStyle:UIAlertControllerStyleAlert];
-    [done addAction:[UIAlertAction actionWithTitle:@"Later" style:UIAlertActionStyleCancel handler:nil]];
-    [done addAction:[UIAlertAction actionWithTitle:@"Respring" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *y) {
-        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), CFSTR("com.local.jynx17/respring"), NULL, NULL, true);
-    }]];
-    [self presentViewController:done animated:YES completion:nil];
+    J17AskUserspaceReboot(self, @"Settings Reset", @"All switches are off and every option is back to its default. Do a userspace reboot now so everything takes effect?");
 }
 
 static void J17_resetPrefs(UIViewController *self, SEL _cmd) {

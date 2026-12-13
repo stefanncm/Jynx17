@@ -16,5 +16,5 @@ Jynx17Camera_FRAMEWORKS = Foundation AudioToolbox
 
 include $(THEOS_MAKE_PATH)/tweak.mk
 
-SUBPROJECTS += jynx17prefs
+SUBPROJECTS += jynx17prefs jynx17helper
 include $(THEOS_MAKE_PATH)/aggregate.mk
