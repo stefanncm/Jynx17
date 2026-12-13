@@ -872,6 +872,13 @@ static void CloseOpenFolder(void) {
 static void (*orig_frontDisplayDidChange)(id, SEL, id);
 static void new_frontDisplayDidChange(id self, SEL _cmd, id display) {
     orig_frontDisplayDidChange(self, _cmd, display);
+    {   // CarPlay popup report: the splash may be an app brought to the front
+        NSString *fbid = [display respondsToSelector:@selector(bundleIdentifier)] ? [display performSelector:@selector(bundleIdentifier)] : nil;
+        if ([fbid rangeOfString:@"carplay" options:NSCaseInsensitiveSearch].location != NSNotFound || [NSStringFromClass([display class]) rangeOfString:@"CarPlay"].location != NSNotFound) {
+            Log(@"front display: %@ %@", NSStringFromClass([display class]), fbid);
+            WriteReport();
+        }
+    }
     if (B(@"autoCloseFolders") && display && [NSStringFromClass([display class]) containsString:@"Application"])
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ CloseOpenFolder(); });
 }
@@ -1202,20 +1209,9 @@ static void new_Win_makeKeyAndVisible(UIWindow *self, SEL _cmd) {
     if (CheckCarPlayWindow(self)) { orig_Win_setHidden(self, @selector(setHidden:), YES); return; }
     orig_Win_makeKeyAndVisible(self, _cmd);
 }
-// The splash may also be an app brought to the front: log which one.
-static void (*orig_frontDisplayDidChange)(id, SEL, id);
-static void new_frontDisplayDidChange(id self, SEL _cmd, id display) {
-    orig_frontDisplayDidChange(self, _cmd, display);
-    NSString *bid = [display respondsToSelector:@selector(bundleIdentifier)] ? [display performSelector:@selector(bundleIdentifier)] : nil;
-    if ([bid rangeOfString:@"carplay" options:NSCaseInsensitiveSearch].location != NSNotFound || [NSStringFromClass([display class]) rangeOfString:@"CarPlay"].location != NSNotFound) {
-        Log(@"front display: %@ %@", NSStringFromClass([display class]), bid);
-        WriteReport();
-    }
-}
 static void HookCarPlayPopup(void) {
     Hook("UIWindow", @selector(setHidden:), (IMP)new_Win_setHidden, (IMP *)&orig_Win_setHidden);
     Hook("UIWindow", @selector(makeKeyAndVisible), (IMP)new_Win_makeKeyAndVisible, (IMP *)&orig_Win_makeKeyAndVisible);
-    Hook("SpringBoard", @selector(frontDisplayDidChange:), (IMP)new_frontDisplayDidChange, (IMP *)&orig_frontDisplayDidChange);
 }
 
 static void InitSpringBoardSection(void) {
