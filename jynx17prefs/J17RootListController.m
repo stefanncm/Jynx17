@@ -2,6 +2,7 @@
 // Built at runtime as a subclass of PSListController, so the build doesn't need
 // the private Preferences framework (Settings has already loaded it).
 #import <UIKit/UIKit.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
 #import <dlfcn.h>
@@ -135,6 +136,7 @@ static void J17_respring(UIViewController *self, SEL _cmd) {
 
 // --- Backup & Restore ---
 #define J17_DOMAIN CFSTR("com.local.jynx17")
+#define J17_MARKER @"_Jynx17Backup"
 static NSString *J17BackupPath(void) { return @"/var/mobile/Documents/Jynx17/Jynx17-Backup.plist"; }
 
 static NSDictionary *J17CurrentPrefs(void) {
@@ -153,8 +155,9 @@ static void J17Alert(UIViewController *vc, NSString *title, NSString *msg) {
 }
 
 static void J17_backupPrefs(UIViewController *self, SEL _cmd) {
-    NSDictionary *prefs = J17CurrentPrefs();
+    NSMutableDictionary *prefs = [J17CurrentPrefs() mutableCopy];
     if (!prefs.count) { J17Alert(self, @"Backup", @"There are no Jynx17 settings to back up yet."); return; }
+    prefs[J17_MARKER] = @1;
     NSString *path = J17BackupPath();
     [[NSFileManager defaultManager] createDirectoryAtPath:path.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
     void (^save)(void) = ^{
@@ -165,7 +168,7 @@ static void J17_backupPrefs(UIViewController *self, SEL _cmd) {
             return;
         }
         UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Backup Saved"
-            message:[NSString stringWithFormat:@"%lu settings saved to\n%@", (unsigned long)prefs.count, path]
+            message:[NSString stringWithFormat:@"%lu settings saved to\n%@", (unsigned long)prefs.count - 1, path]
             preferredStyle:UIAlertControllerStyleAlert];
         [a addAction:[UIAlertAction actionWithTitle:@"Share…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
             UIActivityViewController *share = [[UIActivityViewController alloc] initWithActivityItems:@[[NSURL fileURLWithPath:path]] applicationActivities:nil];
@@ -184,25 +187,21 @@ static void J17_backupPrefs(UIViewController *self, SEL _cmd) {
     } else save();
 }
 
-static void J17_restorePrefs(UIViewController *self, SEL _cmd) {
-    NSString *path = J17BackupPath();
-    NSDictionary *backup = [NSDictionary dictionaryWithContentsOfFile:path];
-    if (![backup isKindOfClass:NSDictionary.class] || !backup.count) {
-        J17Alert(self, @"Restore", [NSString stringWithFormat:@"No backup found.\n\nMake a backup first, or put a backup file here:\n%@", path]);
-        return;
-    }
-    NSDate *date = [[[NSFileManager defaultManager] attributesOfItemAtPath:path error:nil] fileModificationDate];
-    NSString *when = date ? [NSDateFormatter localizedStringFromDate:date dateStyle:NSDateFormatterMediumStyle timeStyle:NSDateFormatterShortStyle] : @"unknown date";
-    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Restore"
-        message:[NSString stringWithFormat:@"Replace your current settings with the backup from %@?", when]
-        preferredStyle:UIAlertControllerStyleAlert];
+static void J17ApplyBackup(UIViewController *self, NSDictionary *backup, NSString *source) {
+    BOOL looksRight = backup[J17_MARKER] != nil;
+    NSMutableDictionary *values = [backup mutableCopy];
+    [values removeObjectForKey:J17_MARKER];
+    if (!values.count) { J17Alert(self, @"Restore", @"That file has no settings in it."); return; }
+    NSString *msg = looksRight
+        ? [NSString stringWithFormat:@"Replace your current settings with the backup from %@?", source]
+        : [NSString stringWithFormat:@"%@ doesn't look like a Jynx17 backup. Restore its %lu values anyway?", source, (unsigned long)values.count];
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Restore" message:msg preferredStyle:UIAlertControllerStyleAlert];
     [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
     [a addAction:[UIAlertAction actionWithTitle:@"Restore" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x) {
-        // clear current keys, then write the backup
         for (NSString *k in J17CurrentPrefs())
             CFPreferencesSetValue((__bridge CFStringRef)k, NULL, J17_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-        for (NSString *k in backup)
-            CFPreferencesSetValue((__bridge CFStringRef)k, (__bridge CFPropertyListRef)backup[k], J17_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+        for (NSString *k in values)
+            CFPreferencesSetValue((__bridge CFStringRef)k, (__bridge CFPropertyListRef)values[k], J17_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
         CFPreferencesSynchronize(J17_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
         CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), CFSTR("com.local.jynx17/prefs.changed"), NULL, NULL, true);
         if ([self respondsToSelector:NSSelectorFromString(@"reloadSpecifiers")])
@@ -216,6 +215,58 @@ static void J17_restorePrefs(UIViewController *self, SEL _cmd) {
         [self presentViewController:done animated:YES completion:nil];
     }]];
     [self presentViewController:a animated:YES completion:nil];
+}
+
+// Document picker delegate: reads the chosen file and hands it to J17ApplyBackup.
+@interface J17PickerDelegate : NSObject <UIDocumentPickerDelegate>
+@property (nonatomic, weak) UIViewController *owner;
+@end
+@implementation J17PickerDelegate
+- (void)documentPicker:(UIDocumentPickerViewController *)picker didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    NSURL *url = urls.firstObject;
+    UIViewController *owner = self.owner;
+    if (!url || !owner) return;
+    BOOL scoped = [url startAccessingSecurityScopedResource];
+    NSData *data = [NSData dataWithContentsOfURL:url];
+    if (scoped) [url stopAccessingSecurityScopedResource];
+    id plist = data ? [NSPropertyListSerialization propertyListWithData:data options:0 format:NULL error:nil] : nil;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (![plist isKindOfClass:NSDictionary.class]) {
+            J17Alert(owner, @"Restore", [NSString stringWithFormat:@"%@ is not a settings file.", url.lastPathComponent]);
+            return;
+        }
+        J17ApplyBackup(owner, plist, url.lastPathComponent);
+    });
+}
+@end
+
+static void J17PickFile(UIViewController *self) {
+    UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc]
+        initForOpeningContentTypes:@[[UTType typeWithIdentifier:@"com.apple.property-list"], UTTypeData] asCopy:YES];
+    J17PickerDelegate *d = [J17PickerDelegate new];
+    d.owner = self;
+    picker.delegate = d;
+    objc_setAssociatedObject(picker, @selector(delegate), d, OBJC_ASSOCIATION_RETAIN_NONATOMIC); // keep the delegate alive
+    [self presentViewController:picker animated:YES completion:nil];
+}
+
+static void J17_restorePrefs(UIViewController *self, SEL _cmd) {
+    NSString *path = J17BackupPath();
+    NSDictionary *backup = [NSDictionary dictionaryWithContentsOfFile:path];
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"Restore Settings" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+    if ([backup isKindOfClass:NSDictionary.class] && backup.count) {
+        NSDate *date = [[[NSFileManager defaultManager] attributesOfItemAtPath:path error:nil] fileModificationDate];
+        NSString *when = date ? [NSDateFormatter localizedStringFromDate:date dateStyle:NSDateFormatterMediumStyle timeStyle:NSDateFormatterShortStyle] : @"unknown date";
+        [sheet addAction:[UIAlertAction actionWithTitle:[NSString stringWithFormat:@"Last Backup (%@)", when] style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+            NSMutableDictionary *b = [backup mutableCopy];
+            if (!b[J17_MARKER]) b[J17_MARKER] = @1; // our own default backup file
+            J17ApplyBackup(self, b, when);
+        }]];
+    }
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Choose File…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) { J17PickFile(self); }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    sheet.popoverPresentationController.sourceView = self.view;
+    [self presentViewController:sheet animated:YES completion:nil];
 }
 
 static void J17_viewDidLoad(UIViewController *self, SEL _cmd) {
