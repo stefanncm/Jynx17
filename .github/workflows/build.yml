@@ -80,7 +80,7 @@ jobs:
           cd site
           dpkg-scanpackages -m debs /dev/null > Packages
           gzip -9kf Packages; bzip2 -9kf Packages; xz -9kf Packages; zstd -19 -qf Packages -o Packages.zst
-          apt-ftparchive -c ../repo/repo.conf release . > Release
+          rm -f Release && apt-ftparchive -c ../repo/repo.conf release . > ../Release.tmp && mv ../Release.tmp Release
 
       - name: Publish
         run: |
