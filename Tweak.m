@@ -1635,10 +1635,28 @@ static BOOL ConfirmCallTimed(NSString *title, NSString *target, NSInteger timeou
     UIViewController *vc = TopViewController();
     if (!vc) return NO;
     NSString *question = target.length ? [NSString stringWithFormat:@"Call %@?", target] : @"Start this call?";
-    NSString *(^message)(NSInteger) = ^NSString *(NSInteger left) {
-        return timeout > 0 ? [NSString stringWithFormat:@"%@\nCloses in %ld", question, (long)left] : question;
+    // Message as styled text: the countdown line gets space above it equal to the alert's bottom padding,
+    // so it sits centered between the question and the line above the buttons.
+    NSAttributedString *(^styled)(NSInteger) = ^NSAttributedString *(NSInteger left) {
+        UIFont *font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
+        NSMutableParagraphStyle *center = [NSMutableParagraphStyle new];
+        center.alignment = NSTextAlignmentCenter;
+        NSMutableAttributedString *m = [[NSMutableAttributedString alloc] initWithString:question
+            attributes:@{NSFontAttributeName: font, NSForegroundColorAttributeName: UIColor.labelColor, NSParagraphStyleAttributeName: center}];
+        if (timeout > 0) {
+            NSMutableParagraphStyle *spaced = [center mutableCopy];
+            spaced.paragraphSpacingBefore = 16;
+            [m appendAttributedString:[[NSAttributedString alloc] initWithString:[NSString stringWithFormat:@"\nCloses in %ld", (long)left]
+                attributes:@{NSFontAttributeName: font, NSForegroundColorAttributeName: UIColor.labelColor, NSParagraphStyleAttributeName: spaced}]];
+        }
+        return m;
     };
-    UIAlertController *a = [UIAlertController alertControllerWithTitle:title message:message(timeout) preferredStyle:UIAlertControllerStyleAlert];
+    void (^setMessage)(UIAlertController *, NSInteger) = ^(UIAlertController *al, NSInteger left) {
+        @try { [al setValue:styled(left) forKey:@"attributedMessage"]; }
+        @catch (__unused NSException *e) { al.message = timeout > 0 ? [NSString stringWithFormat:@"%@\nCloses in %ld", question, (long)left] : question; }
+    };
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:title message:question preferredStyle:UIAlertControllerStyleAlert];
+    setMessage(a, timeout);
     [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
     [a addAction:[UIAlertAction actionWithTitle:@"Call" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
         gCallBypass = YES; go(); gCallBypass = NO;
@@ -1650,7 +1668,7 @@ static BOOL ConfirmCallTimed(NSString *title, NSString *target, NSInteger timeou
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(i * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
                 UIAlertController *al = weakA;
                 if (!al || !al.presentingViewController) return;          // already answered
-                if (i < timeout) al.message = message(timeout - i);
+                if (i < timeout) setMessage(al, timeout - i);
                 else [al dismissViewControllerAnimated:YES completion:nil]; // time's up: nothing is called
             });
         }
@@ -1801,7 +1819,7 @@ __attribute__((constructor)) static void Jynx17Init(void) {
         NSString *bid = NSBundle.mainBundle.bundleIdentifier;
         gIsSpringBoard = [bid isEqualToString:@"com.apple.springboard"];
         LoadPrefs();
-        Log(@"Jynx17 1.3.3 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
+        Log(@"Jynx17 1.3.4 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
         Log(@"hideVoicemailTab=%d hideThirdPartyCalls=%d", B(@"hideVoicemailTab"), B(@"hideThirdPartyCalls"));
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, PrefsChanged,
                                         CFSTR("com.local.jynx17/prefs.changed"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
