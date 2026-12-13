@@ -1614,6 +1614,139 @@ static void InitControlCenter(void) {
 #pragma mark - Class probe (helps fix the next round)
 
 
+
+#pragma mark - Call confirmation (Phone, FaceTime, WhatsApp)
+
+static BOOL gCallBypass;   // set while a confirmed call is being placed, so it isn't asked twice
+
+static UIViewController *TopViewController(void) {
+    UIWindow *win = nil;
+    for (UIScene *sc in UIApplication.sharedApplication.connectedScenes)
+        if ([sc isKindOfClass:UIWindowScene.class])
+            for (UIWindow *w in ((UIWindowScene *)sc).windows) if (w.isKeyWindow) win = w;
+    UIViewController *vc = win.rootViewController;
+    while (vc.presentedViewController) vc = vc.presentedViewController;
+    return vc;
+}
+
+// Ask, then run `go` only if the user taps Call. Returns NO if no alert could be shown (caller proceeds normally).
+static BOOL ConfirmCall(NSString *title, NSString *target, void (^go)(void)) {
+    UIViewController *vc = TopViewController();
+    if (!vc) return NO;
+    NSString *msg = target.length ? [NSString stringWithFormat:@"Call %@?", target] : @"Start this call?";
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:title message:msg preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Call" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+        gCallBypass = YES; go(); gCallBypass = NO;
+    }]];
+    [vc presentViewController:a animated:YES completion:nil];
+    return YES;
+}
+
+// What kind of call a TUDialRequest is: 0 none/unknown, 1 phone, 2 FaceTime
+static NSInteger DialKind(id req, BOOL *video, NSString **target) {
+    id provider = Call0(req, @"provider");
+    BOOL ft = [provider respondsToSelector:@selector(isFaceTimeProvider)] && ((BOOL (*)(id, SEL))objc_msgSend)(provider, @selector(isFaceTimeProvider));
+    BOOL tel = [provider respondsToSelector:@selector(isTelephonyProvider)] && ((BOOL (*)(id, SEL))objc_msgSend)(provider, @selector(isTelephonyProvider));
+    *video = [req respondsToSelector:@selector(isVideo)] && ((BOOL (*)(id, SEL))objc_msgSend)(req, @selector(isVideo));
+    id handle = Call0(req, @"handle");
+    NSString *value = Call0(handle, @"value");
+    *target = [value isKindOfClass:NSString.class] ? value : nil;
+    if (ft) return 2;
+    if (tel || !provider) return 1;
+    return 0;
+}
+
+static BOOL ShouldConfirmDial(id req, NSString **title, NSString **target) {
+    if (gCallBypass) return NO;
+    BOOL video = NO;
+    NSInteger kind = DialKind(req, &video, target);
+    if (kind == 1 && B(@"confirmPhoneCalls")) { *title = @"Phone Call"; return YES; }
+    if (kind == 2 && B(@"confirmFaceTimeCalls")) { *title = video ? @"FaceTime Video" : @"FaceTime Audio"; return YES; }
+    return NO;
+}
+
+static void (*orig_launchForDial)(id, SEL, id, id);
+static void new_launchForDial(id self, SEL _cmd, id req, id completion) {
+    NSString *title = nil, *target = nil;
+    if (ShouldConfirmDial(req, &title, &target) &&
+        ConfirmCall(title, target, ^{ orig_launchForDial(self, _cmd, req, completion); })) return;
+    orig_launchForDial(self, _cmd, req, completion);
+}
+static void (*orig_dialCompletion)(id, SEL, id, id);
+static void new_dialCompletion(id self, SEL _cmd, id req, id completion) {
+    NSString *title = nil, *target = nil;
+    if (ShouldConfirmDial(req, &title, &target) &&
+        ConfirmCall(title, target, ^{ orig_dialCompletion(self, _cmd, req, completion); })) return;
+    orig_dialCompletion(self, _cmd, req, completion);
+}
+static id (*orig_dial)(id, SEL, id);
+static id new_dial(id self, SEL _cmd, id req) {
+    NSString *title = nil, *target = nil;
+    if (ShouldConfirmDial(req, &title, &target) &&
+        ConfirmCall(title, target, ^{ orig_dial(self, _cmd, req); })) return nil;
+    return orig_dial(self, _cmd, req);
+}
+
+// WhatsApp: outgoing calls are CallKit "start call" transactions
+static BOOL IsWhatsApp(void) {
+    NSString *bid = NSBundle.mainBundle.bundleIdentifier;
+    return [bid hasPrefix:@"net.whatsapp."];
+}
+// Returns the CallKit "start call" action in the list, if any
+static id StartCallAction(NSArray *actions) {
+    Class start = objc_getClass("CXStartCallAction");
+    for (id a in actions) if (start && [a isKindOfClass:start]) return a;
+    return nil;
+}
+static NSString *WhatsAppTitle(NSArray *actions) {
+    if (gCallBypass || !B(@"confirmWhatsAppCalls") || !IsWhatsApp()) return nil;
+    id start = StartCallAction(actions);
+    if (!start) return nil;
+    BOOL video = [start respondsToSelector:@selector(isVideo)] && ((BOOL (*)(id, SEL))objc_msgSend)(start, @selector(isVideo));
+    return video ? @"WhatsApp Video" : @"WhatsApp Audio";
+}
+static void (*orig_cxRequest)(id, SEL, id, id);
+static void new_cxRequest(id self, SEL _cmd, id transaction, id completion) {
+    NSArray *actions = Call0(transaction, @"actions");
+    NSString *title = [actions isKindOfClass:NSArray.class] ? WhatsAppTitle(actions) : nil;
+    if (title && ConfirmCall(title, nil, ^{ orig_cxRequest(self, _cmd, transaction, completion); })) return;
+    orig_cxRequest(self, _cmd, transaction, completion);
+}
+static void (*orig_cxRequestAction)(id, SEL, id, id);
+static void new_cxRequestAction(id self, SEL _cmd, id action, id completion) {
+    NSString *title = action ? WhatsAppTitle(@[action]) : nil;
+    if (title && ConfirmCall(title, nil, ^{ orig_cxRequestAction(self, _cmd, action, completion); })) return;
+    orig_cxRequestAction(self, _cmd, action, completion);
+}
+static void (*orig_cxRequestActions)(id, SEL, id, id);
+static void new_cxRequestActions(id self, SEL _cmd, id actions, id completion) {
+    NSString *title = [actions isKindOfClass:NSArray.class] ? WhatsAppTitle(actions) : nil;
+    if (title && ConfirmCall(title, nil, ^{ orig_cxRequestActions(self, _cmd, actions, completion); })) return;
+    orig_cxRequestActions(self, _cmd, actions, completion);
+}
+
+static void InitCallConfirm(void) {
+    if (!B(@"confirmPhoneCalls") && !B(@"confirmFaceTimeCalls") && !B(@"confirmWhatsAppCalls")) return;
+    if (B(@"confirmPhoneCalls") || B(@"confirmFaceTimeCalls")) {
+        if (!objc_getClass("TUCallCenter")) dlopen("/System/Library/PrivateFrameworks/TelephonyUtilities.framework/TelephonyUtilities", RTLD_LAZY);
+        if (objc_getClass("TUCallCenter")) {
+            if (class_getInstanceMethod(objc_getClass("TUCallCenter"), NSSelectorFromString(@"launchAppForDialRequest:completion:")))
+                Hook("TUCallCenter", NSSelectorFromString(@"launchAppForDialRequest:completion:"), (IMP)new_launchForDial, (IMP *)&orig_launchForDial);
+            if (class_getInstanceMethod(objc_getClass("TUCallCenter"), NSSelectorFromString(@"dialWithRequest:completion:")))
+                Hook("TUCallCenter", NSSelectorFromString(@"dialWithRequest:completion:"), (IMP)new_dialCompletion, (IMP *)&orig_dialCompletion);
+            if (class_getInstanceMethod(objc_getClass("TUCallCenter"), NSSelectorFromString(@"dialWithRequest:")))
+                Hook("TUCallCenter", NSSelectorFromString(@"dialWithRequest:"), (IMP)new_dial, (IMP *)&orig_dial);
+        }
+    }
+    if (B(@"confirmWhatsAppCalls") && IsWhatsApp()) {
+        if (!objc_getClass("CXCallController")) dlopen("/System/Library/Frameworks/CallKit.framework/CallKit", RTLD_LAZY);
+        Hook("CXCallController", NSSelectorFromString(@"requestTransaction:completion:"), (IMP)new_cxRequest, (IMP *)&orig_cxRequest);
+        Hook("CXCallController", NSSelectorFromString(@"requestTransactionWithAction:completion:"), (IMP)new_cxRequestAction, (IMP *)&orig_cxRequestAction);
+        Hook("CXCallController", NSSelectorFromString(@"requestTransactionWithActions:completion:"), (IMP)new_cxRequestActions, (IMP *)&orig_cxRequestActions);
+    }
+}
+
 #pragma mark - Init
 
 #define CRASH_FILE @"/var/mobile/Library/Preferences/com.local.jynx17.crashcount.txt"
@@ -1656,7 +1789,7 @@ __attribute__((constructor)) static void Jynx17Init(void) {
         NSString *bid = NSBundle.mainBundle.bundleIdentifier;
         gIsSpringBoard = [bid isEqualToString:@"com.apple.springboard"];
         LoadPrefs();
-        Log(@"Jynx17 1.2.0 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
+        Log(@"Jynx17 1.3.0 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
         Log(@"hideVoicemailTab=%d hideThirdPartyCalls=%d", B(@"hideVoicemailTab"), B(@"hideThirdPartyCalls"));
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, PrefsChanged,
                                         CFSTR("com.local.jynx17/prefs.changed"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
@@ -1677,6 +1810,7 @@ __attribute__((constructor)) static void Jynx17Init(void) {
             InitSpringBoardSection();
             InitAppSwitcher();
             InitControlCenter();
+            InitCallConfirm();
             if (B(@"replaceDictationKey")) InitKeyboard();
         }
         else {
@@ -1684,7 +1818,8 @@ __attribute__((constructor)) static void Jynx17Init(void) {
             if ([bid isEqualToString:@"com.apple.ScreenshotServicesService"])
             { HookAnywhere(@selector(playScreenshotSound), @[@"Screenshot"], (IMP)new_playScreenshotSound, (IMP *)&orig_playScreenshotSound); HookShutterSound(); }
             if (B(@"replaceDictationKey")) InitKeyboard();
-            if (![bid isEqualToString:@"com.apple.mobilephone"]) return; // other apps: keyboard only
+            InitCallConfirm();
+            if (![bid isEqualToString:@"com.apple.mobilephone"]) return; // other apps: keyboard and call confirmation only
         }
         WriteReport();
 

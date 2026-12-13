@@ -7,6 +7,56 @@
 		<dict>
 			<key>cell</key>
 			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>Asks before a call is started. Reopen the apps (or respring) after changing.</string>
+			<key>label</key>
+			<string>Call Confirmation</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.local.jynx17/prefs.changed</string>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.local.jynx17</string>
+			<key>key</key>
+			<string>confirmPhoneCalls</string>
+			<key>label</key>
+			<string>Phone Calls</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.local.jynx17/prefs.changed</string>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.local.jynx17</string>
+			<key>key</key>
+			<string>confirmFaceTimeCalls</string>
+			<key>label</key>
+			<string>FaceTime Calls (Audio &amp; Video)</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.local.jynx17/prefs.changed</string>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.local.jynx17</string>
+			<key>key</key>
+			<string>confirmWhatsAppCalls</string>
+			<key>label</key>
+			<string>WhatsApp Calls (Audio &amp; Video)</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
 			<key>label</key>
 			<string>Tabs</string>
 		</dict>
