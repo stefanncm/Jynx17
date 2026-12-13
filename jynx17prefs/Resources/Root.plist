@@ -104,6 +104,30 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
+			<string>Backups are saved to /var/mobile/Documents/Jynx17/Jynx17-Backup.plist. Use Share… to keep a copy in Files or iCloud.</string>
+			<key>label</key>
+			<string>Backup &amp; Restore</string>
+		</dict>
+		<dict>
+			<key>action</key>
+			<string>backupPrefs</string>
+			<key>cell</key>
+			<string>PSButtonCell</string>
+			<key>label</key>
+			<string>Backup Settings</string>
+		</dict>
+		<dict>
+			<key>action</key>
+			<string>restorePrefs</string>
+			<key>cell</key>
+			<string>PSButtonCell</string>
+			<key>label</key>
+			<string>Restore Settings</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
 			<string>Jynx17 @VERSION@
 For iOS 17-17.3.1 · RootHide Dopamine</string>
 			<key>label</key>

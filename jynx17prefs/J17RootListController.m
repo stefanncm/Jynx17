@@ -133,6 +133,91 @@ static void J17_respring(UIViewController *self, SEL _cmd) {
     [self presentViewController:a animated:YES completion:nil];
 }
 
+// --- Backup & Restore ---
+#define J17_DOMAIN CFSTR("com.local.jynx17")
+static NSString *J17BackupPath(void) { return @"/var/mobile/Documents/Jynx17/Jynx17-Backup.plist"; }
+
+static NSDictionary *J17CurrentPrefs(void) {
+    CFPreferencesAppSynchronize(J17_DOMAIN);
+    CFArrayRef keys = CFPreferencesCopyKeyList(J17_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    if (!keys) return @{};
+    CFDictionaryRef d = CFPreferencesCopyMultiple(keys, J17_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    CFRelease(keys);
+    return d ? (__bridge_transfer NSDictionary *)d : @{};
+}
+
+static void J17Alert(UIViewController *vc, NSString *title, NSString *msg) {
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:title message:msg preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
+    [vc presentViewController:a animated:YES completion:nil];
+}
+
+static void J17_backupPrefs(UIViewController *self, SEL _cmd) {
+    NSDictionary *prefs = J17CurrentPrefs();
+    if (!prefs.count) { J17Alert(self, @"Backup", @"There are no Jynx17 settings to back up yet."); return; }
+    NSString *path = J17BackupPath();
+    [[NSFileManager defaultManager] createDirectoryAtPath:path.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
+    void (^save)(void) = ^{
+        NSError *err;
+        NSData *data = [NSPropertyListSerialization dataWithPropertyList:prefs format:NSPropertyListXMLFormat_v1_0 options:0 error:&err];
+        if (!data || ![data writeToFile:path options:NSDataWritingAtomic error:&err]) {
+            J17Alert(self, @"Backup Failed", err.localizedDescription ?: @"Could not write the backup file.");
+            return;
+        }
+        UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Backup Saved"
+            message:[NSString stringWithFormat:@"%lu settings saved to\n%@", (unsigned long)prefs.count, path]
+            preferredStyle:UIAlertControllerStyleAlert];
+        [a addAction:[UIAlertAction actionWithTitle:@"Share…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+            UIActivityViewController *share = [[UIActivityViewController alloc] initWithActivityItems:@[[NSURL fileURLWithPath:path]] applicationActivities:nil];
+            share.popoverPresentationController.sourceView = self.view;
+            [self presentViewController:share animated:YES completion:nil];
+        }]];
+        [a addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
+        [self presentViewController:a animated:YES completion:nil];
+    };
+    if ([[NSFileManager defaultManager] fileExistsAtPath:path]) {
+        UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Backup"
+            message:@"Replace the existing backup with your current settings?" preferredStyle:UIAlertControllerStyleAlert];
+        [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+        [a addAction:[UIAlertAction actionWithTitle:@"Replace" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x) { save(); }]];
+        [self presentViewController:a animated:YES completion:nil];
+    } else save();
+}
+
+static void J17_restorePrefs(UIViewController *self, SEL _cmd) {
+    NSString *path = J17BackupPath();
+    NSDictionary *backup = [NSDictionary dictionaryWithContentsOfFile:path];
+    if (![backup isKindOfClass:NSDictionary.class] || !backup.count) {
+        J17Alert(self, @"Restore", [NSString stringWithFormat:@"No backup found.\n\nMake a backup first, or put a backup file here:\n%@", path]);
+        return;
+    }
+    NSDate *date = [[[NSFileManager defaultManager] attributesOfItemAtPath:path error:nil] fileModificationDate];
+    NSString *when = date ? [NSDateFormatter localizedStringFromDate:date dateStyle:NSDateFormatterMediumStyle timeStyle:NSDateFormatterShortStyle] : @"unknown date";
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Restore"
+        message:[NSString stringWithFormat:@"Replace your current settings with the backup from %@?", when]
+        preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Restore" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x) {
+        // clear current keys, then write the backup
+        for (NSString *k in J17CurrentPrefs())
+            CFPreferencesSetValue((__bridge CFStringRef)k, NULL, J17_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+        for (NSString *k in backup)
+            CFPreferencesSetValue((__bridge CFStringRef)k, (__bridge CFPropertyListRef)backup[k], J17_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+        CFPreferencesSynchronize(J17_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), CFSTR("com.local.jynx17/prefs.changed"), NULL, NULL, true);
+        if ([self respondsToSelector:NSSelectorFromString(@"reloadSpecifiers")])
+            ((void (*)(id, SEL))objc_msgSend)(self, NSSelectorFromString(@"reloadSpecifiers"));
+        UIAlertController *done = [UIAlertController alertControllerWithTitle:@"Settings Restored"
+            message:@"Respring now so every setting takes effect?" preferredStyle:UIAlertControllerStyleAlert];
+        [done addAction:[UIAlertAction actionWithTitle:@"Later" style:UIAlertActionStyleCancel handler:nil]];
+        [done addAction:[UIAlertAction actionWithTitle:@"Respring" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *y) {
+            CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), CFSTR("com.local.jynx17/respring"), NULL, NULL, true);
+        }]];
+        [self presentViewController:done animated:YES completion:nil];
+    }]];
+    [self presentViewController:a animated:YES completion:nil];
+}
+
 static void J17_viewDidLoad(UIViewController *self, SEL _cmd) {
     if (sSuperViewDidLoad) ((void (*)(id, SEL))sSuperViewDidLoad)(self, _cmd);
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Respring"
@@ -148,6 +233,8 @@ static void J17MakeClass(const char *name, Class base) {
     class_addMethod(c, NSSelectorFromString(@"bundle"), (IMP)J17_bundle, "@@:");
     class_addMethod(c, @selector(viewDidLoad), (IMP)J17_viewDidLoad, "v@:");
     class_addMethod(c, NSSelectorFromString(@"respring"), (IMP)J17_respring, "v@:");
+    class_addMethod(c, NSSelectorFromString(@"backupPrefs"), (IMP)J17_backupPrefs, "v@:");
+    class_addMethod(c, NSSelectorFromString(@"restorePrefs"), (IMP)J17_restorePrefs, "v@:");
     objc_registerClassPair(c);
 }
 
