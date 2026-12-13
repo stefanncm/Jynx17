@@ -1934,11 +1934,26 @@ static void InitSafari(void) {
 
 #pragma mark - Miscellaneous: WhatsApp tabs and floating buttons
 
+// WhatsApp prefixes its texts with invisible direction marks (U+200E etc.): strip them before comparing.
+static NSString *WAClean(NSString *t) {
+    if (![t isKindOfClass:NSString.class]) return @"";
+    static NSCharacterSet *marks;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSMutableCharacterSet *m = [NSMutableCharacterSet whitespaceAndNewlineCharacterSet];
+        [m addCharactersInString:@"\u200E\u200F\u202A\u202B\u202C\u202D\u202E\u2066\u2067\u2068\u2069\uFEFF"];
+        marks = m;
+    });
+    return [[t componentsSeparatedByCharactersInSet:marks] componentsJoinedByString:@""];
+}
+static BOOL WAContains(NSString *hay, NSString *needle) {
+    return [WAClean(hay) rangeOfString:needle options:NSCaseInsensitiveSearch].location != NSNotFound;
+}
 static BOOL WATabMatches(UIViewController *vc, NSArray<NSString *> *titles, NSString *classHint) {
     NSString *t = vc.tabBarItem.title ?: vc.title;
     UIViewController *top = [vc isKindOfClass:UINavigationController.class] ? ((UINavigationController *)vc).viewControllers.firstObject : nil;
     NSString *cls = [NSString stringWithFormat:@"%@ %@", NSStringFromClass(vc.class), top ? NSStringFromClass(top.class) : @""];
-    for (NSString *x in titles) if ([t caseInsensitiveCompare:x] == NSOrderedSame) return YES;
+    for (NSString *x in titles) if (WAContains(t, x) || WAContains(vc.tabBarItem.accessibilityIdentifier, x)) return YES;
     return classHint && [cls rangeOfString:classHint options:NSCaseInsensitiveSearch].location != NSNotFound;
 }
 static NSArray *WAFilterTabs(NSArray *vcs) {
@@ -2028,10 +2043,8 @@ static void WAImageAdded(const struct mach_header *mh, intptr_t slide) {
 static NSArray *WAFilterTabItems(NSArray *items) {
     NSMutableArray *keep = [NSMutableArray array];
     for (UITabBarItem *it in items) {
-        NSString *t = it.title ?: @"";
-        NSString *ident = it.accessibilityIdentifier ?: @"";
-        BOOL updates = [t caseInsensitiveCompare:@"Updates"] == NSOrderedSame || [ident rangeOfString:@"Updates" options:NSCaseInsensitiveSearch].location != NSNotFound;
-        BOOL comm = [t caseInsensitiveCompare:@"Communities"] == NSOrderedSame || [ident rangeOfString:@"Communit" options:NSCaseInsensitiveSearch].location != NSNotFound;
+        BOOL updates = WAContains(it.title, @"Updates") || WAContains(it.accessibilityIdentifier, @"Updates") || WAContains(it.accessibilityLabel, @"Updates");
+        BOOL comm = WAContains(it.title, @"Communities") || WAContains(it.accessibilityIdentifier, @"Communit") || WAContains(it.accessibilityLabel, @"Communities");
         if ((updates && B(@"hideWAUpdatesTab")) || (comm && B(@"hideWACommunitiesTab"))) continue;
         [keep addObject:it];
     }
@@ -2065,6 +2078,17 @@ static void WAShowButtonList(void) {
     if ([root isKindOfClass:UITabBarController.class])
         for (UIViewController *vc in ((UITabBarController *)root).viewControllers)
             [tabs addObject:[NSString stringWithFormat:@"%@ (%@)", vc.tabBarItem.title ?: @"-", NSStringFromClass(vc.class)]];
+    // tab bar items (wherever the tab bar is)
+    NSMutableArray *bars = [NSMutableArray array];
+    NSMutableArray *stack = [NSMutableArray arrayWithObject:win];
+    while (stack.count && bars.count < 2) {
+        UIView *v = stack.lastObject; [stack removeLastObject];
+        if ([v isKindOfClass:UITabBar.class]) { [bars addObject:v]; continue; }
+        [stack addObjectsFromArray:v.subviews];
+    }
+    for (UITabBar *bar in bars)
+        for (UITabBarItem *it in bar.items)
+            [tabs addObject:[NSString stringWithFormat:@"item '%@' id=%@", WAClean(it.title), it.accessibilityIdentifier ?: @"-"]];
     NSString *msg = [NSString stringWithFormat:@"root %@\ntabs: %@\n\n%@", NSStringFromClass(root.class),
                      [tabs componentsJoinedByString:@", "], [rows componentsJoinedByString:@"\n"]];
     UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Jynx17: WhatsApp buttons" message:msg preferredStyle:UIAlertControllerStyleAlert];
@@ -2130,7 +2154,7 @@ __attribute__((constructor)) static void Jynx17Init(void) {
         NSString *bid = NSBundle.mainBundle.bundleIdentifier;
         gIsSpringBoard = [bid isEqualToString:@"com.apple.springboard"];
         LoadPrefs();
-        Log(@"Jynx17 1.5.1 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
+        Log(@"Jynx17 1.5.2 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
         Log(@"hideVoicemailTab=%d hideThirdPartyCalls=%d", B(@"hideVoicemailTab"), B(@"hideThirdPartyCalls"));
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, PrefsChanged,
                                         CFSTR("com.local.jynx17/prefs.changed"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
