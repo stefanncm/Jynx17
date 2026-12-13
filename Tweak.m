@@ -981,25 +981,32 @@ static void new_playScreenshotSound(id self, SEL _cmd) { if (B(@"disableSSSound"
 
 // Shutter sound (1108) used for screenshots on iOS 17. Only blocked while a screenshot is being taken
 // in SpringBoard/ScreenshotServicesService, which are the only processes this is installed in.
-static BOOL IsShutter(SystemSoundID sid) { return sid == 1108; }
+// Screenshot context (SpringBoard, ScreenshotServicesService): 1108 when "Disable Screenshot Sound" is on.
+// Camera context (Camera app, cameracaptured, mediaserverd): photo 1108, video start/stop 1117/1118/1119.
+static BOOL gSoundScreenshot, gSoundCamera;
+static BOOL IsShutter(SystemSoundID sid) {
+    if (gSoundScreenshot && B(@"disableSSSound") && sid == 1108) return YES;
+    if (gSoundCamera && B(@"disableCameraShutter") && (sid == 1108 || sid == 1117 || sid == 1118 || sid == 1119)) return YES;
+    return NO;
+}
 static void (*orig_PlaySystemSound)(SystemSoundID);
 static void new_PlaySystemSound(SystemSoundID sid) {
-    if (B(@"disableSSSound") && IsShutter(sid)) return;
+    if (IsShutter(sid)) return;
     orig_PlaySystemSound(sid);
 }
 static void (*orig_PlaySystemSoundCompletion)(SystemSoundID, void (^)(void));
 static void new_PlaySystemSoundCompletion(SystemSoundID sid, void (^done)(void)) {
-    if (B(@"disableSSSound") && IsShutter(sid)) { if (done) done(); return; }
+    if (IsShutter(sid)) { if (done) done(); return; }
     orig_PlaySystemSoundCompletion(sid, done);
 }
 static void (*orig_PlayAlertWithOptions)(SystemSoundID, CFDictionaryRef, void (^)(void));
 static void new_PlayAlertWithOptions(SystemSoundID sid, CFDictionaryRef opts, void (^done)(void)) {
-    if (B(@"disableSSSound") && IsShutter(sid)) { if (done) done(); return; }
+    if (IsShutter(sid)) { if (done) done(); return; }
     orig_PlayAlertWithOptions(sid, opts, done);
 }
 static void (*orig_PlaySystemSoundWithOptions)(SystemSoundID, CFDictionaryRef, void (^)(void));
 static void new_PlaySystemSoundWithOptions(SystemSoundID sid, CFDictionaryRef opts, void (^done)(void)) {
-    if (B(@"disableSSSound") && IsShutter(sid)) { if (done) done(); return; }
+    if (IsShutter(sid)) { if (done) done(); return; }
     orig_PlaySystemSoundWithOptions(sid, opts, done);
 }
 static void HookShutterSound(void) {
@@ -1966,11 +1973,12 @@ __attribute__((constructor)) static void Jynx17Init(void) {
         NSString *bid = NSBundle.mainBundle.bundleIdentifier;
         gIsSpringBoard = [bid isEqualToString:@"com.apple.springboard"];
         LoadPrefs();
-        Log(@"Jynx17 1.4.0 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
+        Log(@"Jynx17 1.4.1 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
         Log(@"hideVoicemailTab=%d hideThirdPartyCalls=%d", B(@"hideVoicemailTab"), B(@"hideThirdPartyCalls"));
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, PrefsChanged,
                                         CFSTR("com.local.jynx17/prefs.changed"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
 
+        if (gIsSpringBoard) gSoundScreenshot = YES;
         if (gIsSpringBoard) {
             // Crash guard: if SpringBoard died 3 times in a row within 40s of starting, stop hooking.
             int crashes = ReadCrashCount();
@@ -1992,6 +2000,8 @@ __attribute__((constructor)) static void Jynx17Init(void) {
         }
         else {
             if ([bid isEqualToString:@"com.apple.mobilephone"]) InitPhone();
+            if ([bid isEqualToString:@"com.apple.camera"] && B(@"disableCameraShutter")) { gSoundCamera = YES; HookShutterSound(); }
+            if ([bid isEqualToString:@"com.apple.ScreenshotServicesService"]) gSoundScreenshot = YES;
             if ([bid isEqualToString:@"com.apple.ScreenshotServicesService"])
             { HookAnywhere(@selector(playScreenshotSound), @[@"Screenshot"], (IMP)new_playScreenshotSound, (IMP *)&orig_playScreenshotSound); HookShutterSound(); }
             if (B(@"replaceDictationKey")) InitKeyboard();
