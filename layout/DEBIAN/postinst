@@ -2,7 +2,7 @@
 # make the userspace-reboot helper setuid root (works for rootful, rootless and roothide)
 ROOT="${0%/var/lib/dpkg/info/*}"
 [ "$ROOT" = "$0" ] && ROOT=""
-for p in "$ROOT/usr/libexec/jynx17helper" "/usr/libexec/jynx17helper" "/var/jb/usr/libexec/jynx17helper"; do
+for p in "$ROOT/usr/libexec/orbit17helper" "/usr/libexec/orbit17helper" "/var/jb/usr/libexec/orbit17helper"; do
     if [ -f "$p" ]; then chown 0:0 "$p" 2>/dev/null; chmod 4755 "$p" 2>/dev/null; fi
 done
 exit 0

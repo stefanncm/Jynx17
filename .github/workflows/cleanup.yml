@@ -10,12 +10,12 @@ jobs:
   cleanup:
     runs-on: ubuntu-latest
     steps:
-      - name: Delete every release file that is not a Jynx17 build
+      - name: Delete every release file that is not a Orbit17 build
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view latest --repo "${{ github.repository }}" --json assets --jq '.assets[].name' \
-            | grep -v -i 'jynx17' \
+            | grep -v -i 'orbit17' \
             | while read -r name; do
                 echo "Deleting $name"
                 gh release delete-asset latest "$name" -y --repo "${{ github.repository }}"

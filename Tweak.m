@@ -1,10 +1,10 @@
-// Jynx17 - iOS 17 replacement hooks for Lynx 2 "Phone" and "Lockscreen" options.
-// Has its own settings page (Settings > Jynx17, domain com.local.jynx17).
+// Orbit17 - iOS 17 replacement hooks for Lynx 2 "Phone" and "Lockscreen" options.
+// Has its own settings page (Settings > Orbit17, domain com.local.orbit17).
 // Every hook checks that the class/method exists first, so a missing class on
 // iOS 17 is skipped and logged instead of crashing SpringBoard.
 // A report of what was hooked/missing is written for debugging:
-//   SpringBoard: /var/mobile/Documents/Jynx17-SpringBoard.txt
-//   Phone:       NSLog lines starting with [Jynx17] (Console app / oslog)
+//   SpringBoard: /var/mobile/Documents/Orbit17-SpringBoard.txt
+//   Phone:       NSLog lines starting with [Orbit17] (Console app / oslog)
 
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
@@ -16,12 +16,12 @@
 
 #pragma mark - Prefs
 
-#define LYNX_DOMAIN CFSTR("com.local.jynx17")
+#define LYNX_DOMAIN CFSTR("com.local.orbit17")
 static NSDictionary *gPrefs;
 static BOOL gIsSpringBoard;
 
 // Folder of the jailbreak root, worked out from where this dylib was loaded from
-// (roothide puts it at .../.jbroot-XXXX/Library/MobileSubstrate/DynamicLibraries/Jynx17.dylib).
+// (roothide puts it at .../.jbroot-XXXX/Library/MobileSubstrate/DynamicLibraries/Orbit17.dylib).
 static NSString *gDylibPath;
 static NSString *MirrorPath(void) {
     static NSString *path;
@@ -42,7 +42,7 @@ static NSString *MirrorPath(void) {
                 if (m.location != NSNotFound) { root = [dylib substringToIndex:m.location]; break; }
             }
         }
-        if (root) path = [root stringByAppendingPathComponent:@"var/mobile/Library/Jynx17/prefs.plist"];
+        if (root) path = [root stringByAppendingPathComponent:@"var/mobile/Library/Orbit17/prefs.plist"];
     });
     return path;
 }
@@ -57,8 +57,26 @@ static void LoadPrefs(void) {
         CFRelease(keys);
     }
     if (d.count == 0) {
-        NSDictionary *f = [NSDictionary dictionaryWithContentsOfFile:@"/var/mobile/Library/Preferences/com.local.jynx17.plist"];
+        NSDictionary *f = [NSDictionary dictionaryWithContentsOfFile:@"/var/mobile/Library/Preferences/com.local.orbit17.plist"];
         if (f) [d addEntriesFromDictionary:f];
+    }
+    if (d.count == 0 && gIsSpringBoard) {
+        // first run after the rename: carry the settings over from the old name (Jynx17)
+        CFStringRef old = CFSTR("com.local.jynx17");
+        CFPreferencesAppSynchronize(old);
+        CFArrayRef ok = CFPreferencesCopyKeyList(old, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+        if (ok) {
+            CFDictionaryRef ov = CFPreferencesCopyMultiple(ok, old, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+            if (ov) {
+                NSDictionary *od = (__bridge NSDictionary *)ov;
+                for (NSString *k in od)
+                    CFPreferencesSetValue((__bridge CFStringRef)k, (__bridge CFPropertyListRef)od[k], LYNX_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+                CFPreferencesSynchronize(LYNX_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+                [d addEntriesFromDictionary:od];
+                CFRelease(ov);
+            }
+            CFRelease(ok);
+        }
     }
     NSString *mirror = MirrorPath();
     if (gIsSpringBoard) {
@@ -99,7 +117,7 @@ static void Log(NSString *fmt, ...) {
     va_list ap; va_start(ap, fmt);
     NSString *line = [[NSString alloc] initWithFormat:fmt arguments:ap];
     va_end(ap);
-    NSLog(@"[Jynx17] %@", line);
+    NSLog(@"[Orbit17] %@", line);
     @synchronized (gReport) { [gReport appendFormat:@"%@\n", line]; }
 }
 
@@ -108,12 +126,12 @@ static void WriteReport(void) {
         @synchronized (gReport) {
             CFPreferencesSetAppValue(CFSTR("phoneReport"), (__bridge CFStringRef)[gReport copy], LYNX_DOMAIN);
             CFPreferencesAppSynchronize(LYNX_DOMAIN);
-            [gReport writeToFile:[NSTemporaryDirectory() stringByAppendingPathComponent:@"Jynx17-Phone.txt"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+            [gReport writeToFile:[NSTemporaryDirectory() stringByAppendingPathComponent:@"Orbit17-Phone.txt"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
         }
         return;
     }
     @synchronized (gReport) {
-        [gReport writeToFile:@"/var/mobile/Documents/Jynx17-SpringBoard.txt" atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        [gReport writeToFile:@"/var/mobile/Documents/Orbit17-SpringBoard.txt" atomically:YES encoding:NSUTF8StringEncoding error:nil];
     }
 }
 
@@ -723,9 +741,9 @@ static NSString *AppName(NSString *bid) {
 }
 
 // --- Lock gesture ---
-@interface J17LockGestureHandler : NSObject <UIGestureRecognizerDelegate>
+@interface O17LockGestureHandler : NSObject <UIGestureRecognizerDelegate>
 @end
-@implementation J17LockGestureHandler
+@implementation O17LockGestureHandler
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)g shouldReceiveTouch:(UITouch *)t {
     if (!B(@"doubleTapLock")) return NO;
     NSInteger taps = [gPrefs[@"lockTapAmount"] integerValue] == 3 ? 3 : 2;
@@ -749,14 +767,14 @@ static NSString *AppName(NSString *bid) {
     if ([app respondsToSelector:lock]) ((void (*)(id, SEL))objc_msgSend)(app, lock);
 }
 @end
-static J17LockGestureHandler *gLockHandler;
+static O17LockGestureHandler *gLockHandler;
 static const void *kLockGestureKey = &kLockGestureKey;
 
 static void (*orig_HomeScreen_didMove)(UIView *, SEL);
 static void new_HomeScreen_didMove(UIView *self, SEL _cmd) {
     orig_HomeScreen_didMove(self, _cmd);
     if (!self.window || objc_getAssociatedObject(self, kLockGestureKey)) return;
-    if (!gLockHandler) gLockHandler = [J17LockGestureHandler new];
+    if (!gLockHandler) gLockHandler = [O17LockGestureHandler new];
     for (NSNumber *n in @[@2, @3]) {
         UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:gLockHandler action:@selector(fire:)];
         tap.numberOfTapsRequired = n.integerValue;
@@ -769,7 +787,7 @@ static void new_HomeScreen_didMove(UIView *self, SEL _cmd) {
 }
 
 // --- Folder apps menu ---
-#define J17_FOLDER_SHORTCUT @"com.local.jynx17.folder-app"
+#define O17_FOLDER_SHORTCUT @"com.local.orbit17.folder-app"
 static NSArray *FolderShortcutItems(id icon) {
     Class itemCls = objc_getClass("SBSApplicationShortcutItem");
     Class iconCls = objc_getClass("SBSApplicationShortcutCustomImageIcon");
@@ -777,7 +795,7 @@ static NSArray *FolderShortcutItems(id icon) {
     if (!itemCls) return out;
     for (NSString *bid in FolderAppBundleIDs(icon, 12)) {
         id it = [itemCls new];
-        [it setValue:J17_FOLDER_SHORTCUT forKey:@"type"];
+        [it setValue:O17_FOLDER_SHORTCUT forKey:@"type"];
         [it setValue:AppName(bid) forKey:@"localizedTitle"];
         [it setValue:bid forKey:@"bundleIdentifierToLaunch"];
         UIImage *img = AppIconImage(bid);
@@ -791,7 +809,7 @@ static NSArray *FolderShortcutItems(id icon) {
 }
 
 static BOOL HasOurItems(NSArray *items) {
-    for (id it in items) if ([Get(it, @"type") isEqual:J17_FOLDER_SHORTCUT]) return YES;
+    for (id it in items) if ([Get(it, @"type") isEqual:O17_FOLDER_SHORTCUT]) return YES;
     return NO;
 }
 
@@ -827,7 +845,7 @@ static void LaunchApp(NSString *bid) {
 static BOOL (*orig_shouldActivateShortcut)(id, SEL, id, id, NSInteger);
 static BOOL new_shouldActivateShortcut(id self, SEL _cmd, id iconView, id item, NSInteger idx) {
     NSString *type = Get(item, @"type");
-    if ([type isEqualToString:J17_FOLDER_SHORTCUT]) {
+    if ([type isEqualToString:O17_FOLDER_SHORTCUT]) {
         NSString *bid = Get(item, @"bundleIdentifierToLaunch");
         if ([bid isKindOfClass:NSString.class]) LaunchApp(bid);
         return NO;
@@ -856,18 +874,18 @@ static void new_frontDisplayDidChange(id self, SEL _cmd, id display) {
 }
 
 // --- Folder shown as its first app's icon ---
-#define J17_FOLDER_OVERLAY_TAG 0x17F1
+#define O17_FOLDER_OVERLAY_TAG 0x17F1
 static void (*orig_FolderImage_layout)(UIView *, SEL);
 static void new_FolderImage_layout(UIView *self, SEL _cmd) {
     orig_FolderImage_layout(self, _cmd);
-    UIImageView *ov = (UIImageView *)[self viewWithTag:J17_FOLDER_OVERLAY_TAG];
+    UIImageView *ov = (UIImageView *)[self viewWithTag:O17_FOLDER_OVERLAY_TAG];
     if (!B(@"displayFolderIcon")) { [ov removeFromSuperview]; return; }
     id icon = Get(self, @"icon");
     NSString *bid = IsFolderIcon(icon) ? FolderAppBundleIDs(icon, 1).firstObject : nil;
     if (!bid) { [ov removeFromSuperview]; return; }
     if (!ov) {
         ov = [[UIImageView alloc] initWithFrame:self.bounds];
-        ov.tag = J17_FOLDER_OVERLAY_TAG;
+        ov.tag = O17_FOLDER_OVERLAY_TAG;
         ov.userInteractionEnabled = NO;
         ov.contentMode = UIViewContentModeScaleAspectFill;
         ov.clipsToBounds = YES;
@@ -907,7 +925,7 @@ static void new_Grabber_layout(UIView *self, SEL _cmd) {
 }
 
 // --- Dock style: 0 default, 1 dark, 2 light, 3 transparent, 4 off (whole dock hidden) ---
-#define J17_DOCK_BLUR_TAG 0x17D0
+#define O17_DOCK_BLUR_TAG 0x17D0
 static BOOL IsDockIconContent(UIView *v) {
     NSString *n = NSStringFromClass(v.class);
     return [n containsString:@"IconList"] || [n containsString:@"IconView"] || [n containsString:@"ScrollView"];
@@ -937,7 +955,7 @@ static void (*orig_Dock_layout)(UIView *, SEL);
 static void new_Dock_layout(UIView *self, SEL _cmd) {
     orig_Dock_layout(self, _cmd);
     NSInteger style = [gPrefs[@"dockStyle"] integerValue];
-    UIVisualEffectView *blur = (UIVisualEffectView *)[self viewWithTag:J17_DOCK_BLUR_TAG];
+    UIVisualEffectView *blur = (UIVisualEffectView *)[self viewWithTag:O17_DOCK_BLUR_TAG];
     if (style == 4) {   // Off: hide the whole dock and stop it catching touches
         Hide(self);
         if (self.userInteractionEnabled) self.userInteractionEnabled = NO;
@@ -961,7 +979,7 @@ static void new_Dock_layout(UIView *self, SEL _cmd) {
     UIBlurEffectStyle bs = style == 1 ? UIBlurEffectStyleSystemMaterialDark : UIBlurEffectStyleSystemMaterialLight;
     if (!blur) {
         blur = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:bs]];
-        blur.tag = J17_DOCK_BLUR_TAG;
+        blur.tag = O17_DOCK_BLUR_TAG;
         blur.userInteractionEnabled = NO;
         blur.clipsToBounds = YES;
         blur.layer.cornerCurve = kCACornerCurveContinuous;
@@ -1064,7 +1082,7 @@ static void ScheduleFlashlightOff(id controller) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(secs * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         if (gen != gFlashGeneration || !B(@"useFlashlightTimeout")) return;
         SEL off = NSSelectorFromString(@"turnFlashlightOffForReason:");
-        if ([controller respondsToSelector:off]) ((void (*)(id, SEL, id))objc_msgSend)(controller, off, @"Jynx17 timeout");
+        if ([controller respondsToSelector:off]) ((void (*)(id, SEL, id))objc_msgSend)(controller, off, @"Orbit17 timeout");
         else if ([controller respondsToSelector:NSSelectorFromString(@"setLevel:")]) ((void (*)(id, SEL, float))objc_msgSend)(controller, NSSelectorFromString(@"setLevel:"), 0.0f);
     });
 }
@@ -1232,10 +1250,10 @@ static void ClearAllApps(void) {
     }
 }
 
-@interface J17SwitcherHandler : NSObject
+@interface O17SwitcherHandler : NSObject
 @property (nonatomic, weak) UIViewController *presenter;
 @end
-@implementation J17SwitcherHandler
+@implementation O17SwitcherHandler
 - (void)tapped:(UIButton *)sender {
     if (!B(@"clearConfirm") || !self.presenter || self.presenter.presentedViewController) { ClearAllApps(); return; }
     UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Clear All Apps"
@@ -1248,11 +1266,11 @@ static void ClearAllApps(void) {
 @end
 
 static UIButton *gClearButton;
-static J17SwitcherHandler *gSwitcherHandler;
+static O17SwitcherHandler *gSwitcherHandler;
 
 static UIButton *ClearButton(void) {
     if (gClearButton) return gClearButton;
-    gSwitcherHandler = [J17SwitcherHandler new];
+    gSwitcherHandler = [O17SwitcherHandler new];
     UIButtonConfiguration *c = [UIButtonConfiguration filledButtonConfiguration];
     c.title = @"Clear All";
     c.image = [UIImage systemImageNamed:@"xmark.circle.fill"];
@@ -1875,7 +1893,7 @@ static void InitAppStore(void) {
 }
 
 // --- Safari: "+" (new tab) between Bookmarks and Tabs ---
-#define J17_SAFARI_PLUS_TAG 0x17AB
+#define O17_SAFARI_PLUS_TAG 0x17AB
 static NSArray<NSString *> *NewTabSelectorNames(void) {
     return @[@"newTab:", @"openNewTab:", @"newTabKeyPressed", @"newTabKeyPressed:", @"openNewTabKeyPressed:",
              @"_newTab:", @"newTabButtonPressed:", @"_newTabButtonPressed:", @"addTab:"];
@@ -1905,9 +1923,9 @@ static NSArray *NewTabishMethods(id obj) {
     }
     return found;
 }
-@interface J17SafariHandler : NSObject
+@interface O17SafariHandler : NSObject
 @end
-@implementation J17SafariHandler
+@implementation O17SafariHandler
 - (void)newTab:(id)sender {
     // 1. responder chain (Safari's keyboard "New Tab" command)
     for (NSString *n in NewTabSelectorNames()) {
@@ -1926,13 +1944,13 @@ static NSArray *NewTabishMethods(id obj) {
     [names addObjectsFromArray:NewTabishMethods(browser)];
     [names addObjectsFromArray:NewTabishMethods(Get(browser, @"tabController"))];
     NSString *msg = [NSString stringWithFormat:@"root %@, browser %@\n%@", NSStringFromClass([root class]), NSStringFromClass([browser class]), [names componentsJoinedByString:@"\n"]];
-    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Jynx17: new tab not found" message:msg preferredStyle:UIAlertControllerStyleAlert];
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Orbit17: new tab not found" message:msg preferredStyle:UIAlertControllerStyleAlert];
     [a addAction:[UIAlertAction actionWithTitle:@"Copy" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) { UIPasteboard.generalPasteboard.string = msg; }]];
     [a addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
     [TopViewController() presentViewController:a animated:YES completion:nil];
 }
 @end
-static J17SafariHandler *gSafariHandler;
+static O17SafariHandler *gSafariHandler;
 
 static BOOL IsSpaceItem(UIBarButtonItem *it) {
     // flexible/fixed spaces have no view, title or image
@@ -1940,14 +1958,14 @@ static BOOL IsSpaceItem(UIBarButtonItem *it) {
 }
 static NSArray *ItemsWithPlus(NSArray *items) {
     if (items.count < 5) return items;
-    for (UIBarButtonItem *it in items) if (it.tag == J17_SAFARI_PLUS_TAG) return items;
+    for (UIBarButtonItem *it in items) if (it.tag == O17_SAFARI_PLUS_TAG) return items;
     NSInteger buttons = 0, last = -1;
     for (NSInteger i = 0; i < (NSInteger)items.count; i++) if (!IsSpaceItem(items[i])) { buttons++; last = i; }
     if (buttons < 4 || last < 0) return items;                       // not the main bottom toolbar
-    if (!gSafariHandler) gSafariHandler = [J17SafariHandler new];
+    if (!gSafariHandler) gSafariHandler = [O17SafariHandler new];
     UIBarButtonItem *plus = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"plus"] style:UIBarButtonItemStylePlain
                                                             target:gSafariHandler action:@selector(newTab:)];
-    plus.tag = J17_SAFARI_PLUS_TAG;
+    plus.tag = O17_SAFARI_PLUS_TAG;
     plus.accessibilityLabel = @"New Tab";
     UIBarButtonItem *flex = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:NULL];
     NSMutableArray *out = [items mutableCopy];
@@ -1974,7 +1992,7 @@ static void InitSafari(void) {
 // Specifiers moved out of the Settings main list, per category: 0 Tweaks, 1 Apps, 2 System Apps.
 static NSMutableArray *gCatSpecs[3];
 static NSMutableArray *gStoreWallet; // App Store + Wallet, first section of System Apps
-static NSString *const kJ17Cat = @"j17Category";
+static NSString *const kO17Cat = @"j17Category";
 
 static NSString *CatName(int c) {
     NSString *keys[3] = { @"catNameTweaks", @"catNameApps", @"catNameSystem" };
@@ -2015,7 +2033,7 @@ static BOOL SpecIsTweak(id spec) {
 
 static BOOL SpecIsOurs(id spec) {
     if (![spec respondsToSelector:@selector(propertyForKey:)]) return NO;
-    return [[spec performSelector:@selector(propertyForKey:) withObject:kJ17Cat] boolValue];
+    return [[spec performSelector:@selector(propertyForKey:) withObject:kO17Cat] boolValue];
 }
 
 static BOOL SpecIsGroup(id spec) {
@@ -2079,7 +2097,7 @@ static void OrganizeSettings(id ctrl) {
         if (!moved && (hasLinks || !anyStored)) return;
         // our three links go right after the first group (the Apple Account / search area)
         Class PSS = objc_getClass("PSSpecifier");
-        Class catCtrl = objc_getClass("J17CategoryListController");
+        Class catCtrl = objc_getClass("O17CategoryListController");
         NSMutableArray *links = [NSMutableArray array];
         // links already on screen: keep the same objects in the same place so nothing moves
         NSMutableArray *existing = [NSMutableArray array];
@@ -2096,14 +2114,14 @@ static void OrganizeSettings(id ctrl) {
             return;
         }
         id hdr = ((id (*)(id, SEL))objc_msgSend)(PSS, @selector(emptyGroupSpecifier));
-        [hdr performSelector:@selector(setProperty:forKey:) withObject:@YES withObject:kJ17Cat];
+        [hdr performSelector:@selector(setProperty:forKey:) withObject:@YES withObject:kO17Cat];
         [links addObject:hdr];
         for (int c = 0; c < 3; c++) {
             id link = ((id (*)(id, SEL, id, id, SEL, SEL, Class, NSInteger, Class))objc_msgSend)(PSS,
                 @selector(preferenceSpecifierNamed:target:set:get:detail:cell:edit:), CatName(c), nil, NULL, NULL, catCtrl, 2, Nil);
-            [link performSelector:@selector(setProperty:forKey:) withObject:@(c + 1) withObject:kJ17Cat];
+            [link performSelector:@selector(setProperty:forKey:) withObject:@(c + 1) withObject:kO17Cat];
             [link performSelector:@selector(setProperty:forKey:) withObject:CatIcon(c) withObject:@"iconImage"];
-            [link performSelector:@selector(setIdentifier:) withObject:[NSString stringWithFormat:@"J17_CAT_%d", c]];
+            [link performSelector:@selector(setIdentifier:) withObject:[NSString stringWithFormat:@"O17_CAT_%d", c]];
             [links addObject:link];
         }
         // right after the Apple Account group if we can find it, else after the first group
@@ -2156,11 +2174,11 @@ static void new_Prefs_viewWillAppear(id self, SEL _cmd, BOOL a) { orig_Prefs_vie
 
 // The page that shows one category.
 static IMP sCatSuperViewDidLoad;
-static id J17Cat_specifiers(id self, SEL _cmd) {
+static id O17Cat_specifiers(id self, SEL _cmd) {
     id specs = [self valueForKey:@"_specifiers"];
     if (specs) return specs;
     id me = [self respondsToSelector:@selector(specifier)] ? [self performSelector:@selector(specifier)] : nil;
-    int c = [[me performSelector:@selector(propertyForKey:) withObject:kJ17Cat] intValue] - 1;
+    int c = [[me performSelector:@selector(propertyForKey:) withObject:kO17Cat] intValue] - 1;
     NSMutableArray *out = [NSMutableArray array];
     if (c != 2) [out addObject:((id (*)(id, SEL))objc_msgSend)(objc_getClass("PSSpecifier"), @selector(emptyGroupSpecifier))];
     if (c >= 0 && c < 3) {
@@ -2184,7 +2202,7 @@ static id J17Cat_specifiers(id self, SEL _cmd) {
     [self setValue:out forKey:@"_specifiers"];
     return out;
 }
-static void J17Cat_viewDidLoad(UIViewController *self, SEL _cmd) {
+static void O17Cat_viewDidLoad(UIViewController *self, SEL _cmd) {
     if (sCatSuperViewDidLoad) ((void (*)(id, SEL))sCatSuperViewDidLoad)(self, _cmd);
     id me = [self respondsToSelector:@selector(specifier)] ? [self performSelector:@selector(specifier)] : nil;
     if ([me respondsToSelector:@selector(name)]) self.title = [me performSelector:@selector(name)];
@@ -2193,11 +2211,11 @@ static void J17Cat_viewDidLoad(UIViewController *self, SEL _cmd) {
 static void InitSettingsGroups(void) {
     if (!B(@"groupSettingsApps")) return;
     Class base = objc_getClass("PSListController");
-    if (base && !objc_getClass("J17CategoryListController")) {
+    if (base && !objc_getClass("O17CategoryListController")) {
         sCatSuperViewDidLoad = class_getMethodImplementation(base, @selector(viewDidLoad));
-        Class c = objc_allocateClassPair(base, "J17CategoryListController", 0);
-        class_addMethod(c, @selector(specifiers), (IMP)J17Cat_specifiers, "@@:");
-        class_addMethod(c, @selector(viewDidLoad), (IMP)J17Cat_viewDidLoad, "v@:");
+        Class c = objc_allocateClassPair(base, "O17CategoryListController", 0);
+        class_addMethod(c, @selector(specifiers), (IMP)O17Cat_specifiers, "@@:");
+        class_addMethod(c, @selector(viewDidLoad), (IMP)O17Cat_viewDidLoad, "v@:");
         objc_registerClassPair(c);
     }
     const char *root = objc_getClass("PSUIPrefsListController") ? "PSUIPrefsListController" : "PrefsListController";
@@ -2376,7 +2394,7 @@ static void WAShowButtonList(void) {
             [tabs addObject:[NSString stringWithFormat:@"item '%@' id=%@", WAClean(it.title), it.accessibilityIdentifier ?: @"-"]];
     NSString *msg = [NSString stringWithFormat:@"root %@\ntabs: %@\n\n%@", NSStringFromClass(root.class),
                      [tabs componentsJoinedByString:@", "], [rows componentsJoinedByString:@"\n"]];
-    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Jynx17: WhatsApp buttons" message:msg preferredStyle:UIAlertControllerStyleAlert];
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Orbit17: WhatsApp buttons" message:msg preferredStyle:UIAlertControllerStyleAlert];
     [a addAction:[UIAlertAction actionWithTitle:@"Copy" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) { UIPasteboard.generalPasteboard.string = msg; }]];
     [a addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
     [top presentViewController:a animated:YES completion:nil];
@@ -2399,7 +2417,7 @@ static void InitWhatsApp(void) {
 
 #pragma mark - Init
 
-#define CRASH_FILE @"/var/mobile/Library/Preferences/com.local.jynx17.crashcount.txt"
+#define CRASH_FILE @"/var/mobile/Library/Preferences/com.local.orbit17.crashcount.txt"
 static int ReadCrashCount(void) { return [[NSString stringWithContentsOfFile:CRASH_FILE encoding:NSUTF8StringEncoding error:nil] intValue]; }
 static void WriteCrashCount(int n) { [[NSString stringWithFormat:@"%d", n] writeToFile:CRASH_FILE atomically:YES encoding:NSUTF8StringEncoding error:nil]; }
 
@@ -2432,30 +2450,30 @@ static void PrefsChanged(CFNotificationCenterRef c, void *o, CFStringRef n, cons
     if (gIsSpringBoard) WriteCrashCount(0); // changing any Lynx setting re-arms the tweak after a crash-disable
 }
 
-__attribute__((constructor)) static void Jynx17Init(void) {
+__attribute__((constructor)) static void Orbit17Init(void) {
     @autoreleasepool {
         if (@available(iOS 17.0, *)) {} else return; // iOS 16 is handled by Lynx 2 itself
         gReport = [NSMutableString string];
         NSString *bid = NSBundle.mainBundle.bundleIdentifier;
         gIsSpringBoard = [bid isEqualToString:@"com.apple.springboard"];
         LoadPrefs();
-        Log(@"Jynx17 1.6.6 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
+        Log(@"Orbit17 1.7.0 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
         Log(@"hideVoicemailTab=%d hideThirdPartyCalls=%d", B(@"hideVoicemailTab"), B(@"hideThirdPartyCalls"));
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, PrefsChanged,
-                                        CFSTR("com.local.jynx17/prefs.changed"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
+                                        CFSTR("com.local.orbit17/prefs.changed"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
 
         if (gIsSpringBoard) gSoundScreenshot = YES;
         if (gIsSpringBoard) {
             // Crash guard: if SpringBoard died 3 times in a row within 40s of starting, stop hooking.
             int crashes = ReadCrashCount();
             if (crashes >= 3) {
-                Log(@"DISABLED: SpringBoard crashed %d times in a row. Change any Jynx17 setting and respring to re-enable.", crashes);
+                Log(@"DISABLED: SpringBoard crashed %d times in a row. Change any Orbit17 setting and respring to re-enable.", crashes);
                 WriteReport();
                 return;
             }
             WriteCrashCount(crashes + 1);
             CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, RespringRequested,
-                                            CFSTR("com.local.jynx17/respring"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
+                                            CFSTR("com.local.orbit17/respring"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(40 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ WriteCrashCount(0); });
             InitSpringBoard();
             InitSpringBoardSection();

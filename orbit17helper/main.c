@@ -1,4 +1,4 @@
-// jynx17helper: does a userspace reboot for the Jynx17 settings page.
+// orbit17helper: does a userspace reboot for the Orbit17 settings page.
 // Installed setuid root; only accepts the single argument "userspace".
 #include <spawn.h>
 #include <stdio.h>
@@ -25,11 +25,11 @@ int main(int argc, char *argv[]) {
     setuid(0);
     if (getuid() != 0) { fprintf(stderr, "not root\n"); return 3; }
 
-    // jbroot = everything before /usr/libexec/jynx17helper in our own path
+    // jbroot = everything before /usr/libexec/orbit17helper in our own path
     char self[1024]; uint32_t len = sizeof(self);
     if (_NSGetExecutablePath(self, &len) != 0) return 4;
     char root[1024] = "";
-    char *cut = strstr(self, "/usr/libexec/jynx17helper");
+    char *cut = strstr(self, "/usr/libexec/orbit17helper");
     if (cut) { size_t n = (size_t)(cut - self); memcpy(root, self, n); root[n] = 0; }
 
     char path[1200];

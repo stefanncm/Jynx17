@@ -5,9 +5,9 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>English</string>
 	<key>CFBundleExecutable</key>
-	<string>Jynx17Prefs</string>
+	<string>Orbit17Prefs</string>
 	<key>CFBundleIdentifier</key>
-	<string>com.local.jynx17.prefs</string>
+	<string>com.local.orbit17.prefs</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundlePackageType</key>
@@ -19,6 +19,6 @@
 	<key>CFBundleVersion</key>
 	<string>1.0</string>
 	<key>NSPrincipalClass</key>
-	<string>J17RootListController</string>
+	<string>O17RootListController</string>
 </dict>
 </plist>

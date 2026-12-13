@@ -8,26 +8,34 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>Silences the shutter sound for photos and the start/stop sound for videos, in the Camera app and in apps that use the camera. After installing or updating Jynx17, do a userspace reboot once (Dopamine: Reboot Userspace) so the camera service loads it.</string>
+			<string>Replaces the Arcade tab with an Updates tab that opens the updates page.</string>
 			<key>label</key>
-			<string>Camera</string>
+			<string>App Store</string>
 		</dict>
 		<dict>
 			<key>PostNotification</key>
-			<string>com.local.jynx17/prefs.changed</string>
+			<string>com.local.orbit17/prefs.changed</string>
 			<key>cell</key>
 			<string>PSSwitchCell</string>
 			<key>default</key>
 			<false/>
 			<key>defaults</key>
-			<string>com.local.jynx17</string>
+			<string>com.local.orbit17</string>
 			<key>key</key>
-			<string>disableCameraShutter</string>
+			<string>useArcadeUpdates</string>
 			<key>label</key>
-			<string>Disable Shutter Sound</string>
+			<string>Use Updates Button</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>Close and reopen the app after changing these options.</string>
+			<key>label</key>
+			<string></string>
 		</dict>
 	</array>
 	<key>title</key>
-	<string>Camera</string>
+	<string>App Store</string>
 </dict>
 </plist>

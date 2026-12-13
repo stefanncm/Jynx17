@@ -5,16 +5,16 @@ THEOS_PACKAGE_SCHEME = roothide
 
 include $(THEOS)/makefiles/common.mk
 
-TWEAK_NAME = Jynx17 Jynx17Camera
-Jynx17_FILES = Tweak.m
-Jynx17_CFLAGS = -fobjc-arc -Wno-deprecated-declarations
-Jynx17_FRAMEWORKS = UIKit Foundation AudioToolbox
+TWEAK_NAME = Orbit17 Orbit17Camera
+Orbit17_FILES = Tweak.m
+Orbit17_CFLAGS = -fobjc-arc -Wno-deprecated-declarations
+Orbit17_FRAMEWORKS = UIKit Foundation AudioToolbox
 
-Jynx17Camera_FILES = Camera.m
-Jynx17Camera_CFLAGS = -fobjc-arc
-Jynx17Camera_FRAMEWORKS = Foundation AudioToolbox
+Orbit17Camera_FILES = Camera.m
+Orbit17Camera_CFLAGS = -fobjc-arc
+Orbit17Camera_FRAMEWORKS = Foundation AudioToolbox
 
 include $(THEOS_MAKE_PATH)/tweak.mk
 
-SUBPROJECTS += jynx17prefs jynx17helper
+SUBPROJECTS += orbit17prefs orbit17helper
 include $(THEOS_MAKE_PATH)/aggregate.mk

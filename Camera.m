@@ -1,4 +1,4 @@
-// Jynx17Camera: blocks the camera shutter sound inside the background camera services
+// Orbit17Camera: blocks the camera shutter sound inside the background camera services
 // (cameracaptured, mediaserverd). Foundation + AudioToolbox only, no UIKit.
 #import <Foundation/Foundation.h>
 #import <AudioToolbox/AudioToolbox.h>
@@ -15,15 +15,15 @@ static NSString *MirrorPath(void) {
     if (r.location == NSNotFound) return nil;
     NSRange end = [dylib rangeOfString:@"/" options:0 range:NSMakeRange(r.location + 1, dylib.length - r.location - 1)];
     NSString *root = end.location != NSNotFound ? [dylib substringToIndex:end.location] : dylib;
-    return [root stringByAppendingPathComponent:@"var/mobile/Library/Jynx17/prefs.plist"];
+    return [root stringByAppendingPathComponent:@"var/mobile/Library/Orbit17/prefs.plist"];
 }
 
 static void LoadPref(void) {
     NSDictionary *d = MirrorPath() ? [NSDictionary dictionaryWithContentsOfFile:MirrorPath()] : nil;
     id v = d[@"disableCameraShutter"];
     if (!v) {
-        CFPreferencesAppSynchronize(CFSTR("com.local.jynx17"));
-        v = (__bridge_transfer id)CFPreferencesCopyAppValue(CFSTR("disableCameraShutter"), CFSTR("com.local.jynx17"));
+        CFPreferencesAppSynchronize(CFSTR("com.local.orbit17"));
+        v = (__bridge_transfer id)CFPreferencesCopyAppValue(CFSTR("disableCameraShutter"), CFSTR("com.local.orbit17"));
     }
     gBlock = [v respondsToSelector:@selector(boolValue)] && [v boolValue];
 }
@@ -44,12 +44,12 @@ static void PrefsChanged(CFNotificationCenterRef c, void *o, CFStringRef n, cons
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2), dispatch_get_main_queue(), ^{ LoadPref(); });
 }
 
-__attribute__((constructor)) static void Jynx17CameraInit(void) {
+__attribute__((constructor)) static void Orbit17CameraInit(void) {
     @autoreleasepool {
         if (@available(iOS 17.0, *)) {} else return;
         LoadPref();
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, PrefsChanged,
-                                        CFSTR("com.local.jynx17/prefs.changed"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
+                                        CFSTR("com.local.orbit17/prefs.changed"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
         MSHookFunction((void *)AudioServicesPlaySystemSound, (void *)new_Play, (void **)&orig_Play);
         MSHookFunction((void *)AudioServicesPlaySystemSoundWithCompletion, (void *)new_PlayCompletion, (void **)&orig_PlayCompletion);
         void *opts = dlsym(RTLD_DEFAULT, "AudioServicesPlaySystemSoundWithOptions");

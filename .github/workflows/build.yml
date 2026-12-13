@@ -26,14 +26,14 @@ jobs:
       - name: Stamp version into settings page
         run: |
           VER=$(grep '^Version:' control | awk '{print $2}')
-          sed -i '' "s/@VERSION@/$VER/" jynx17prefs/Resources/Root.plist
+          sed -i '' "s/@VERSION@/$VER/" orbit17prefs/Resources/Root.plist
 
       - name: Build
         run: gmake package FINALPACKAGE=1 THEOS="$HOME/theos"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Jynx17-roothide
+          name: Orbit17-roothide
           path: packages/*.deb
 
       - name: Remove previous release (keep only the newest build)
@@ -45,7 +45,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
-          name: Jynx17 (latest build)
+          name: Orbit17 (latest build)
           body: Roothide build for iOS 17. Install with Sileo or Filza, keep Lynx 2 installed, then respring.
           files: packages/*.deb
           make_latest: true

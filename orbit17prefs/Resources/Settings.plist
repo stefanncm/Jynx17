@@ -14,13 +14,13 @@
 		</dict>
 		<dict>
 			<key>PostNotification</key>
-			<string>com.local.jynx17/prefs.changed</string>
+			<string>com.local.orbit17/prefs.changed</string>
 			<key>cell</key>
 			<string>PSSwitchCell</string>
 			<key>default</key>
 			<false/>
 			<key>defaults</key>
-			<string>com.local.jynx17</string>
+			<string>com.local.orbit17</string>
 			<key>key</key>
 			<string>groupSettingsApps</string>
 			<key>label</key>
@@ -36,11 +36,11 @@
 		</dict>
 		<dict>
 			<key>PostNotification</key>
-			<string>com.local.jynx17/prefs.changed</string>
+			<string>com.local.orbit17/prefs.changed</string>
 			<key>cell</key>
 			<string>PSEditTextCell</string>
 			<key>defaults</key>
-			<string>com.local.jynx17</string>
+			<string>com.local.orbit17</string>
 			<key>key</key>
 			<string>catNameTweaks</string>
 			<key>label</key>
@@ -52,11 +52,11 @@
 		</dict>
 		<dict>
 			<key>PostNotification</key>
-			<string>com.local.jynx17/prefs.changed</string>
+			<string>com.local.orbit17/prefs.changed</string>
 			<key>cell</key>
 			<string>PSEditTextCell</string>
 			<key>defaults</key>
-			<string>com.local.jynx17</string>
+			<string>com.local.orbit17</string>
 			<key>key</key>
 			<string>catNameApps</string>
 			<key>label</key>
@@ -68,11 +68,11 @@
 		</dict>
 		<dict>
 			<key>PostNotification</key>
-			<string>com.local.jynx17/prefs.changed</string>
+			<string>com.local.orbit17/prefs.changed</string>
 			<key>cell</key>
 			<string>PSEditTextCell</string>
 			<key>defaults</key>
-			<string>com.local.jynx17</string>
+			<string>com.local.orbit17</string>
 			<key>key</key>
 			<string>catNameSystem</string>
 			<key>label</key>
