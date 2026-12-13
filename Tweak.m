@@ -1777,6 +1777,153 @@ static void InitCallConfirm(void) {
     }
 }
 
+
+#pragma mark - Miscellaneous: App Store Updates tab, Safari new tab button
+
+// --- App Store: Arcade tab -> Updates ---
+static BOOL IsArcadeTab(UIViewController *vc) {
+    NSString *t = vc.tabBarItem.title;
+    NSString *cls = NSStringFromClass(vc.class);
+    UIViewController *top = [vc isKindOfClass:UINavigationController.class] ? ((UINavigationController *)vc).viewControllers.firstObject : nil;
+    return [t isEqualToString:@"Arcade"] || [t isEqualToString:@"Updates"] || [cls containsString:@"rcade"] || [NSStringFromClass(top.class) containsString:@"rcade"];
+}
+static void OpenAppStoreUpdates(void) {
+    NSURL *u = [NSURL URLWithString:@"itms-apps://apps.apple.com/updates"];
+    [UIApplication.sharedApplication openURL:u options:@{} completionHandler:nil];
+}
+static void RelabelArcade(UITabBarController *tbc) {
+    for (UIViewController *vc in tbc.viewControllers) {
+        if (!IsArcadeTab(vc)) continue;
+        UITabBarItem *item = vc.tabBarItem;
+        if (![item.title isEqualToString:@"Updates"]) {
+            item.title = @"Updates";
+            item.image = [UIImage systemImageNamed:@"arrow.down.app"];
+            item.selectedImage = [UIImage systemImageNamed:@"arrow.down.app.fill"];
+        }
+    }
+}
+static void (*orig_asTabs_layout)(UITabBarController *, SEL);
+static void new_asTabs_layout(UITabBarController *self, SEL _cmd) {
+    orig_asTabs_layout(self, _cmd);
+    if (B(@"useArcadeUpdates")) RelabelArcade(self);
+}
+static void (*orig_asSetSelectedVC)(UITabBarController *, SEL, UIViewController *);
+static void new_asSetSelectedVC(UITabBarController *self, SEL _cmd, UIViewController *vc) {
+    if (B(@"useArcadeUpdates") && self.viewControllers.count && IsArcadeTab(vc)) { OpenAppStoreUpdates(); return; }
+    orig_asSetSelectedVC(self, _cmd, vc);
+}
+static void (*orig_asPrivSetSelectedVC)(UITabBarController *, SEL, UIViewController *);
+static void new_asPrivSetSelectedVC(UITabBarController *self, SEL _cmd, UIViewController *vc) {
+    if (B(@"useArcadeUpdates") && self.viewControllers.count && IsArcadeTab(vc)) { OpenAppStoreUpdates(); return; }
+    orig_asPrivSetSelectedVC(self, _cmd, vc);
+}
+static void (*orig_asSetSelectedIndex)(UITabBarController *, SEL, NSUInteger);
+static void new_asSetSelectedIndex(UITabBarController *self, SEL _cmd, NSUInteger idx) {
+    NSArray *vcs = self.viewControllers;
+    if (B(@"useArcadeUpdates") && idx < vcs.count && IsArcadeTab(vcs[idx])) { OpenAppStoreUpdates(); return; }
+    orig_asSetSelectedIndex(self, _cmd, idx);
+}
+static void InitAppStore(void) {
+    if (!B(@"useArcadeUpdates")) return;
+    Hook("UITabBarController", @selector(viewDidLayoutSubviews), (IMP)new_asTabs_layout, (IMP *)&orig_asTabs_layout);
+    Hook("UITabBarController", @selector(setSelectedViewController:), (IMP)new_asSetSelectedVC, (IMP *)&orig_asSetSelectedVC);
+    Hook("UITabBarController", NSSelectorFromString(@"_setSelectedViewController:"), (IMP)new_asPrivSetSelectedVC, (IMP *)&orig_asPrivSetSelectedVC);
+    Hook("UITabBarController", @selector(setSelectedIndex:), (IMP)new_asSetSelectedIndex, (IMP *)&orig_asSetSelectedIndex);
+}
+
+// --- Safari: "+" (new tab) between Bookmarks and Tabs ---
+#define J17_SAFARI_PLUS_TAG 0x17AB
+static NSArray<NSString *> *NewTabSelectorNames(void) {
+    return @[@"newTab:", @"openNewTab:", @"newTabKeyPressed", @"newTabKeyPressed:", @"openNewTabKeyPressed:",
+             @"_newTab:", @"newTabButtonPressed:", @"_newTabButtonPressed:", @"addTab:"];
+}
+static BOOL TryNewTabOn(id target, id sender) {
+    if (!target) return NO;
+    for (NSString *n in NewTabSelectorNames()) {
+        SEL sel = NSSelectorFromString(n);
+        if (![target respondsToSelector:sel]) continue;
+        if ([n hasSuffix:@":"]) ((void (*)(id, SEL, id))objc_msgSend)(target, sel, sender);
+        else ((void (*)(id, SEL))objc_msgSend)(target, sel);
+        return YES;
+    }
+    return NO;
+}
+static NSArray *NewTabishMethods(id obj) {
+    NSMutableArray *found = [NSMutableArray array];
+    for (Class c = object_getClass(obj); c && c != NSObject.class && found.count < 12; c = class_getSuperclass(c)) {
+        unsigned int n = 0;
+        Method *ms = class_copyMethodList(c, &n);
+        for (unsigned int i = 0; i < n; i++) {
+            NSString *name = NSStringFromSelector(method_getName(ms[i]));
+            if ([name.lowercaseString containsString:@"newtab"] || [name.lowercaseString containsString:@"newblanktab"])
+                [found addObject:[NSString stringWithFormat:@"%@ %@", NSStringFromClass(c), name]];
+        }
+        free(ms);
+    }
+    return found;
+}
+@interface J17SafariHandler : NSObject
+@end
+@implementation J17SafariHandler
+- (void)newTab:(id)sender {
+    // 1. responder chain (Safari's keyboard "New Tab" command)
+    for (NSString *n in NewTabSelectorNames()) {
+        SEL sel = NSSelectorFromString(n);
+        id target = [UIApplication.sharedApplication targetForAction:sel withSender:sender];
+        if (target && target != self && TryNewTabOn(target, sender)) return;
+    }
+    // 2. Safari's browser controller from the root view controller
+    UIViewController *root = TopViewController();
+    while (root.presentingViewController) root = root.presentingViewController;
+    id browser = Get(root, @"browserController") ?: Get(root, @"activeBrowserController");
+    if (TryNewTabOn(browser, sender) || TryNewTabOn(Get(browser, @"tabController"), sender)) return;
+    // 3. nothing found: show what exists so it can be fixed
+    NSMutableArray *names = [NSMutableArray array];
+    [names addObjectsFromArray:NewTabishMethods(root)];
+    [names addObjectsFromArray:NewTabishMethods(browser)];
+    [names addObjectsFromArray:NewTabishMethods(Get(browser, @"tabController"))];
+    NSString *msg = [NSString stringWithFormat:@"root %@, browser %@\n%@", NSStringFromClass([root class]), NSStringFromClass([browser class]), [names componentsJoinedByString:@"\n"]];
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Jynx17: new tab not found" message:msg preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"Copy" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) { UIPasteboard.generalPasteboard.string = msg; }]];
+    [a addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
+    [TopViewController() presentViewController:a animated:YES completion:nil];
+}
+@end
+static J17SafariHandler *gSafariHandler;
+
+static BOOL IsSpaceItem(UIBarButtonItem *it) {
+    // flexible/fixed spaces have no view, title or image
+    return it.customView == nil && it.title.length == 0 && it.image == nil && it.action == NULL;
+}
+static NSArray *ItemsWithPlus(NSArray *items) {
+    if (items.count < 5) return items;
+    for (UIBarButtonItem *it in items) if (it.tag == J17_SAFARI_PLUS_TAG) return items;
+    NSInteger buttons = 0, last = -1;
+    for (NSInteger i = 0; i < (NSInteger)items.count; i++) if (!IsSpaceItem(items[i])) { buttons++; last = i; }
+    if (buttons < 4 || last < 0) return items;                       // not the main bottom toolbar
+    if (!gSafariHandler) gSafariHandler = [J17SafariHandler new];
+    UIBarButtonItem *plus = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"plus"] style:UIBarButtonItemStylePlain
+                                                            target:gSafariHandler action:@selector(newTab:)];
+    plus.tag = J17_SAFARI_PLUS_TAG;
+    plus.accessibilityLabel = @"New Tab";
+    UIBarButtonItem *flex = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:NULL];
+    NSMutableArray *out = [items mutableCopy];
+    [out insertObject:flex atIndex:last];       // ... Bookmarks, flex, [+], flex, Tabs
+    [out insertObject:plus atIndex:last];
+    return out;
+}
+static void (*orig_toolbarSetItems)(UIToolbar *, SEL, NSArray *, BOOL);
+static void new_toolbarSetItems(UIToolbar *self, SEL _cmd, NSArray *items, BOOL animated) {
+    NSString *n = NSStringFromClass(self.class);
+    if (B(@"safariNewTabButton") && ([n containsString:@"SF"] || [n containsString:@"Browser"]))
+        items = ItemsWithPlus(items);
+    orig_toolbarSetItems(self, _cmd, items, animated);
+}
+static void InitSafari(void) {
+    if (!B(@"safariNewTabButton")) return;
+    Hook("UIToolbar", @selector(setItems:animated:), (IMP)new_toolbarSetItems, (IMP *)&orig_toolbarSetItems);
+}
+
 #pragma mark - Init
 
 #define CRASH_FILE @"/var/mobile/Library/Preferences/com.local.jynx17.crashcount.txt"
@@ -1819,7 +1966,7 @@ __attribute__((constructor)) static void Jynx17Init(void) {
         NSString *bid = NSBundle.mainBundle.bundleIdentifier;
         gIsSpringBoard = [bid isEqualToString:@"com.apple.springboard"];
         LoadPrefs();
-        Log(@"Jynx17 1.3.4 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
+        Log(@"Jynx17 1.4.0 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
         Log(@"hideVoicemailTab=%d hideThirdPartyCalls=%d", B(@"hideVoicemailTab"), B(@"hideThirdPartyCalls"));
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, PrefsChanged,
                                         CFSTR("com.local.jynx17/prefs.changed"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
@@ -1849,7 +1996,9 @@ __attribute__((constructor)) static void Jynx17Init(void) {
             { HookAnywhere(@selector(playScreenshotSound), @[@"Screenshot"], (IMP)new_playScreenshotSound, (IMP *)&orig_playScreenshotSound); HookShutterSound(); }
             if (B(@"replaceDictationKey")) InitKeyboard();
             InitCallConfirm();
-            if (![bid isEqualToString:@"com.apple.mobilephone"]) return; // other apps: keyboard and call confirmation only
+            if ([bid isEqualToString:@"com.apple.AppStore"]) InitAppStore();
+            if ([bid isEqualToString:@"com.apple.mobilesafari"]) InitSafari();
+            if (![bid isEqualToString:@"com.apple.mobilephone"]) return; // other apps: keyboard, calls, App Store, Safari
         }
         WriteReport();
 
