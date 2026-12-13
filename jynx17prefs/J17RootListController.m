@@ -139,7 +139,31 @@ static void J17_respring(UIViewController *self, SEL _cmd) {
 // --- Backup & Restore ---
 #define J17_DOMAIN CFSTR("com.local.jynx17")
 #define J17_MARKER @"_Jynx17Backup"
-static NSString *J17BackupPath(void) { return @"/var/mobile/Documents/Jynx17/Jynx17-Backup.plist"; }
+static NSString *J17BackupDir(void) { return @"/var/mobile/Documents/Jynx17"; }
+static __weak UIViewController *gSettingsVC; // the main settings page, reloaded after a restore
+
+// When a backup was taken: stored inside the file (new backups), else the file date.
+static NSDate *J17BackupDate(NSString *path, NSDictionary *d) {
+    id m = d[J17_MARKER];
+    if ([m isKindOfClass:NSNumber.class] && [m doubleValue] > 1e9) return [NSDate dateWithTimeIntervalSince1970:[m doubleValue]];
+    return [[[NSFileManager defaultManager] attributesOfItemAtPath:path error:nil] fileModificationDate];
+}
+static NSString *J17DateString(NSDate *date) {
+    return date ? [NSDateFormatter localizedStringFromDate:date dateStyle:NSDateFormatterMediumStyle timeStyle:NSDateFormatterMediumStyle] : @"Unknown date";
+}
+// Saved backups, newest first: @[@{path, dict, date}]
+static NSArray<NSDictionary *> *J17SavedBackups(void) {
+    NSMutableArray *out = [NSMutableArray array];
+    for (NSString *f in [[NSFileManager defaultManager] contentsOfDirectoryAtPath:J17BackupDir() error:nil]) {
+        if (![f.pathExtension.lowercaseString isEqualToString:@"plist"]) continue;
+        NSString *path = [J17BackupDir() stringByAppendingPathComponent:f];
+        NSDictionary *d = [NSDictionary dictionaryWithContentsOfFile:path];
+        if (![d isKindOfClass:NSDictionary.class] || !d.count) continue;
+        [out addObject:@{ @"path": path, @"dict": d, @"date": J17BackupDate(path, d) ?: [NSDate distantPast] }];
+    }
+    [out sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) { return [b[@"date"] compare:a[@"date"]]; }];
+    return out;
+}
 
 static NSDictionary *J17CurrentPrefs(void) {
     CFPreferencesAppSynchronize(J17_DOMAIN);
@@ -197,34 +221,30 @@ static void J17AskUserspaceReboot(UIViewController *self, NSString *title, NSStr
 static void J17_backupPrefs(UIViewController *self, SEL _cmd) {
     NSMutableDictionary *prefs = [J17CurrentPrefs() mutableCopy];
     if (!prefs.count) { J17Alert(self, @"Backup", @"There are no Jynx17 settings to back up yet."); return; }
-    prefs[J17_MARKER] = @1;
-    NSString *path = J17BackupPath();
-    [[NSFileManager defaultManager] createDirectoryAtPath:path.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
-    void (^save)(void) = ^{
-        NSError *err;
-        NSData *data = [NSPropertyListSerialization dataWithPropertyList:prefs format:NSPropertyListXMLFormat_v1_0 options:0 error:&err];
-        if (!data || ![data writeToFile:path options:NSDataWritingAtomic error:&err]) {
-            J17Alert(self, @"Backup Failed", err.localizedDescription ?: @"Could not write the backup file.");
-            return;
-        }
-        UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Backup Saved"
-            message:[NSString stringWithFormat:@"%lu settings saved to\n%@", (unsigned long)prefs.count - 1, path]
-            preferredStyle:UIAlertControllerStyleAlert];
-        [a addAction:[UIAlertAction actionWithTitle:@"Share…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
-            UIActivityViewController *share = [[UIActivityViewController alloc] initWithActivityItems:@[[NSURL fileURLWithPath:path]] applicationActivities:nil];
-            share.popoverPresentationController.sourceView = self.view;
-            [self presentViewController:share animated:YES completion:nil];
-        }]];
-        [a addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
-        [self presentViewController:a animated:YES completion:nil];
-    };
-    if ([[NSFileManager defaultManager] fileExistsAtPath:path]) {
-        UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Backup"
-            message:@"Replace the existing backup with your current settings?" preferredStyle:UIAlertControllerStyleAlert];
-        [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
-        [a addAction:[UIAlertAction actionWithTitle:@"Replace" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x) { save(); }]];
-        [self presentViewController:a animated:YES completion:nil];
-    } else save();
+    NSUInteger count = prefs.count;
+    NSDate *now = [NSDate date];
+    prefs[J17_MARKER] = @((long long)now.timeIntervalSince1970);
+    NSDateFormatter *f = [NSDateFormatter new];
+    f.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+    f.dateFormat = @"yyyy-MM-dd_HH-mm-ss";
+    NSString *path = [J17BackupDir() stringByAppendingPathComponent:[NSString stringWithFormat:@"Jynx17-Backup_%@.plist", [f stringFromDate:now]]];
+    [[NSFileManager defaultManager] createDirectoryAtPath:J17BackupDir() withIntermediateDirectories:YES attributes:nil error:nil];
+    NSError *err;
+    NSData *data = [NSPropertyListSerialization dataWithPropertyList:prefs format:NSPropertyListXMLFormat_v1_0 options:0 error:&err];
+    if (!data || ![data writeToFile:path options:NSDataWritingAtomic error:&err]) {
+        J17Alert(self, @"Backup Failed", err.localizedDescription ?: @"Could not write the backup file.");
+        return;
+    }
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Backup Saved"
+        message:[NSString stringWithFormat:@"%@\n%lu settings saved to\n%@", J17DateString(now), (unsigned long)count, path]
+        preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"Share…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+        UIActivityViewController *share = [[UIActivityViewController alloc] initWithActivityItems:@[[NSURL fileURLWithPath:path]] applicationActivities:nil];
+        share.popoverPresentationController.sourceView = self.view;
+        [self presentViewController:share animated:YES completion:nil];
+    }]];
+    [a addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:a animated:YES completion:nil];
 }
 
 static void J17ApplyBackup(UIViewController *self, NSDictionary *backup, NSString *source) {
@@ -244,8 +264,9 @@ static void J17ApplyBackup(UIViewController *self, NSDictionary *backup, NSStrin
             CFPreferencesSetValue((__bridge CFStringRef)k, (__bridge CFPropertyListRef)values[k], J17_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
         CFPreferencesSynchronize(J17_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
         CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), CFSTR("com.local.jynx17/prefs.changed"), NULL, NULL, true);
-        if ([self respondsToSelector:NSSelectorFromString(@"reloadSpecifiers")])
-            ((void (*)(id, SEL))objc_msgSend)(self, NSSelectorFromString(@"reloadSpecifiers"));
+        for (id vc in @[self, gSettingsVC ?: self])
+            if ([vc respondsToSelector:NSSelectorFromString(@"reloadSpecifiers")])
+                ((void (*)(id, SEL))objc_msgSend)(vc, NSSelectorFromString(@"reloadSpecifiers"));
         J17AskUserspaceReboot(self, @"Settings Restored", @"Some settings (like the camera shutter) only take effect after a userspace reboot. Do it now?");
     }]];
     [self presentViewController:a animated:YES completion:nil];
@@ -284,23 +305,64 @@ static void J17PickFile(UIViewController *self) {
     [self presentViewController:picker animated:YES completion:nil];
 }
 
-static void J17_restorePrefs(UIViewController *self, SEL _cmd) {
-    NSString *path = J17BackupPath();
-    NSDictionary *backup = [NSDictionary dictionaryWithContentsOfFile:path];
-    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"Restore Settings" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
-    if ([backup isKindOfClass:NSDictionary.class] && backup.count) {
-        NSDate *date = [[[NSFileManager defaultManager] attributesOfItemAtPath:path error:nil] fileModificationDate];
-        NSString *when = date ? [NSDateFormatter localizedStringFromDate:date dateStyle:NSDateFormatterMediumStyle timeStyle:NSDateFormatterShortStyle] : @"unknown date";
-        [sheet addAction:[UIAlertAction actionWithTitle:[NSString stringWithFormat:@"Last Backup (%@)", when] style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
-            NSMutableDictionary *b = [backup mutableCopy];
-            if (!b[J17_MARKER]) b[J17_MARKER] = @1; // our own default backup file
-            J17ApplyBackup(self, b, when);
-        }]];
+// Restore page: saved backups (tap to restore, swipe left to delete when there is more than one) + Choose File.
+@interface J17BackupsViewController : UITableViewController
+@property (nonatomic, strong) NSArray<NSDictionary *> *backups;
+@end
+@implementation J17BackupsViewController
+- (instancetype)init { return [super initWithStyle:UITableViewStyleInsetGrouped]; }
+- (void)viewDidLoad { [super viewDidLoad]; self.title = @"Restore Settings"; }
+- (void)viewWillAppear:(BOOL)animated { [super viewWillAppear:animated]; [self reload]; }
+- (void)reload { self.backups = J17SavedBackups(); [self.tableView reloadData]; }
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return 2; }
+- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return s == 0 ? (NSInteger)MAX(self.backups.count, 1) : 1; }
+- (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s { return s == 0 ? @"Saved Backups" : @"Other Location"; }
+- (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
+    if (s == 1) return @"Pick a backup file from Files, iCloud Drive, On My iPhone or anywhere else.";
+    if (!self.backups.count) return nil;
+    return self.backups.count > 1 ? @"Tap a backup to restore it. Swipe left to delete one." : @"Tap the backup to restore it.";
+}
+- (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)ip {
+    UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
+    if (ip.section == 1) { c.textLabel.text = @"Choose File…"; c.textLabel.textColor = c.tintColor; return c; }
+    if (!self.backups.count) { c.textLabel.text = @"No saved backups"; c.textLabel.textColor = UIColor.secondaryLabelColor; c.selectionStyle = UITableViewCellSelectionStyleNone; return c; }
+    NSDictionary *b = self.backups[ip.row];
+    NSDictionary *d = b[@"dict"];
+    NSUInteger n = d.count - (d[J17_MARKER] ? 1 : 0);
+    c.textLabel.text = J17DateString([b[@"date"] isEqual:[NSDate distantPast]] ? nil : b[@"date"]);
+    c.detailTextLabel.text = [NSString stringWithFormat:@"%lu settings · %@", (unsigned long)n, [b[@"path"] lastPathComponent]];
+    c.detailTextLabel.textColor = UIColor.secondaryLabelColor;
+    return c;
+}
+- (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)ip {
+    [t deselectRowAtIndexPath:ip animated:YES];
+    if (ip.section == 1) { J17PickFile(self); return; }
+    if (!self.backups.count) return;
+    NSDictionary *b = self.backups[ip.row];
+    NSMutableDictionary *d = [b[@"dict"] mutableCopy];
+    if (!d[J17_MARKER]) d[J17_MARKER] = @1; // saved in our own backup folder
+    J17ApplyBackup(self, d, [t cellForRowAtIndexPath:ip].textLabel.text);
+}
+- (BOOL)tableView:(UITableView *)t canEditRowAtIndexPath:(NSIndexPath *)ip { return ip.section == 0 && self.backups.count > 1; }
+- (void)tableView:(UITableView *)t commitEditingStyle:(UITableViewCellEditingStyle)style forRowAtIndexPath:(NSIndexPath *)ip {
+    if (style != UITableViewCellEditingStyleDelete || ip.row >= (NSInteger)self.backups.count) return;
+    NSString *path = self.backups[ip.row][@"path"];
+    NSError *err;
+    if (![[NSFileManager defaultManager] removeItemAtPath:path error:&err]) {
+        J17Alert(self, @"Delete Failed", err.localizedDescription ?: @"Could not delete the backup.");
+        return;
     }
-    [sheet addAction:[UIAlertAction actionWithTitle:@"Choose File…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) { J17PickFile(self); }]];
-    [sheet addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
-    sheet.popoverPresentationController.sourceView = self.view;
-    [self presentViewController:sheet animated:YES completion:nil];
+    NSMutableArray *m = [self.backups mutableCopy];
+    [m removeObjectAtIndex:ip.row];
+    self.backups = m;
+    [t deleteRowsAtIndexPaths:@[ip] withRowAnimation:UITableViewRowAnimationAutomatic];
+    [t reloadSections:[NSIndexSet indexSetWithIndex:0] withRowAnimation:UITableViewRowAnimationNone]; // footer + swipe rule
+}
+@end
+
+static void J17_restorePrefs(UIViewController *self, SEL _cmd) {
+    gSettingsVC = self;
+    [self.navigationController pushViewController:[J17BackupsViewController new] animated:YES];
 }
 
 static void J17DoReset(UIViewController *self) {

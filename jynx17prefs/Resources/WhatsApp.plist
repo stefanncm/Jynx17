@@ -8,7 +8,7 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>Find WhatsApp Buttons shows a list of WhatsApp's buttons a few seconds after it opens (with a Copy button). Turn it off when done.</string>
+			<string>Close and reopen WhatsApp after changing these options.</string>
 			<key>label</key>
 			<string>WhatsApp</string>
 		</dict>
@@ -69,6 +69,14 @@
 			<string>Hide AI Character Button</string>
 		</dict>
 		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>Find WhatsApp Buttons shows a list of WhatsApp's buttons a few seconds after it opens (with a Copy button). Turn it off when done.</string>
+			<key>label</key>
+			<string>Debug</string>
+		</dict>
+		<dict>
 			<key>PostNotification</key>
 			<string>com.local.jynx17/prefs.changed</string>
 			<key>cell</key>
@@ -81,14 +89,6 @@
 			<string>findWAButtons</string>
 			<key>label</key>
 			<string>Find WhatsApp Buttons</string>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSGroupCell</string>
-			<key>footerText</key>
-			<string>Close and reopen the app after changing these options.</string>
-			<key>label</key>
-			<string></string>
 		</dict>
 	</array>
 	<key>title</key>
