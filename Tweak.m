@@ -997,6 +997,20 @@ static void new_Dock_layout(UIView *self, SEL _cmd) {
 }
 
 // --- Screenshot sound ---
+// Charging chime: SpringBoard decides to play it in one of these (names vary by iOS version);
+// the sound itself (1106) is also blocked in IsShutter as a fallback.
+static IMP orig_chime[4];
+static void new_chime0(id self, SEL _cmd) { if (B(@"disableChargingSound")) return; ((void (*)(id, SEL))orig_chime[0])(self, _cmd); }
+static void new_chime1(id self, SEL _cmd) { if (B(@"disableChargingSound")) return; ((void (*)(id, SEL))orig_chime[1])(self, _cmd); }
+static void new_chime2(id self, SEL _cmd) { if (B(@"disableChargingSound")) return; ((void (*)(id, SEL))orig_chime[2])(self, _cmd); }
+static void new_chime3(id self, SEL _cmd) { if (B(@"disableChargingSound")) return; ((void (*)(id, SEL))orig_chime[3])(self, _cmd); }
+static void HookChargingChime(void) {
+    SEL sels[4] = { @selector(playConnectedToPowerSoundIfNecessary), NSSelectorFromString(@"_playConnectedToPowerSound"),
+                    NSSelectorFromString(@"playChargingChimeIfAppropriate"), NSSelectorFromString(@"_playChargingChimeIfAppropriate") };
+    IMP news[4] = { (IMP)new_chime0, (IMP)new_chime1, (IMP)new_chime2, (IMP)new_chime3 };
+    for (int i = 0; i < 4; i++) Hook("SBUIController", sels[i], news[i], &orig_chime[i]);
+}
+
 static void (*orig_playScreenshotSound)(id, SEL);
 static void new_playScreenshotSound(id self, SEL _cmd) { if (B(@"disableSSSound")) return; orig_playScreenshotSound(self, _cmd); }
 
@@ -1007,6 +1021,7 @@ static void new_playScreenshotSound(id self, SEL _cmd) { if (B(@"disableSSSound"
 static BOOL gSoundScreenshot, gSoundCamera;
 static BOOL IsShutter(SystemSoundID sid) {
     if (gSoundScreenshot && B(@"disableSSSound") && sid == 1108) return YES;
+    if (gIsSpringBoard && B(@"disableChargingSound") && sid == 1106) return YES; // "connected to power" chime
     if (gSoundCamera && B(@"disableCameraShutter") && (sid == 1108 || sid == 1117 || sid == 1118 || sid == 1119)) return YES;
     return NO;
 }
@@ -1172,6 +1187,7 @@ static void InitSpringBoardSection(void) {
     Hook("SBUIFlashlightController", @selector(setLevel:), (IMP)new_flashSetLevel, (IMP *)&orig_flashSetLevel);
     HookAnywhere(@selector(playScreenshotSound), @[@"SpringBoard", @"Screenshot"], (IMP)new_playScreenshotSound, (IMP *)&orig_playScreenshotSound);
     HookShutterSound();
+    HookChargingChime();
 }
 
 
@@ -2460,7 +2476,7 @@ __attribute__((constructor)) static void Orbit17Init(void) {
         NSString *bid = NSBundle.mainBundle.bundleIdentifier;
         gIsSpringBoard = [bid isEqualToString:@"com.apple.springboard"];
         LoadPrefs();
-        Log(@"Orbit17 1.7.1 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
+        Log(@"Orbit17 1.7.2 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
         Log(@"hideVoicemailTab=%d hideThirdPartyCalls=%d", B(@"hideVoicemailTab"), B(@"hideThirdPartyCalls"));
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, PrefsChanged,
                                         CFSTR("com.local.orbit17/prefs.changed"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);

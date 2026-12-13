@@ -82,6 +82,28 @@
 			<key>placeholder</key>
 			<string>System Apps</string>
 		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>Silences the chime when you plug in a charger. The charging vibration stays.</string>
+			<key>label</key>
+			<string>Sounds</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.local.orbit17/prefs.changed</string>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.local.orbit17</string>
+			<key>key</key>
+			<string>disableChargingSound</string>
+			<key>label</key>
+			<string>Disable Charging Sound</string>
+		</dict>
 	</array>
 	<key>title</key>
 	<string>Settings</string>
