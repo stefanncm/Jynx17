@@ -2070,11 +2070,24 @@ static void OrganizeSettings(id ctrl) {
         Class PSS = objc_getClass("PSSpecifier");
         Class catCtrl = objc_getClass("J17CategoryListController");
         NSMutableArray *links = [NSMutableArray array];
+        // links already on screen: keep the same objects in the same place so nothing moves
+        NSMutableArray *existing = [NSMutableArray array];
+        for (id sp in cur) if (SpecIsOurs(sp)) [existing addObject:sp];
+        if (existing.count) {
+            NSUInteger firstOurs = [cur indexOfObject:existing.firstObject];
+            NSUInteger at = 0; // count specifiers that stayed before our block
+            for (NSUInteger i = 0; i < firstOurs; i++) if ([kept containsObject:cur[i]]) at++;
+            [kept insertObjects:existing atIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(MIN(at, kept.count), existing.count)]];
+            if ([ctrl respondsToSelector:@selector(setSpecifiers:)]) [ctrl performSelector:@selector(setSpecifiers:) withObject:kept];
+            else [ctrl setValue:kept forKey:@"_specifiers"];
+            UITableView *tv = [ctrl respondsToSelector:@selector(table)] ? [ctrl performSelector:@selector(table)] : nil;
+            [UIView performWithoutAnimation:^{ [tv reloadData]; }];
+            return;
+        }
         id hdr = ((id (*)(id, SEL))objc_msgSend)(PSS, @selector(emptyGroupSpecifier));
         [hdr performSelector:@selector(setProperty:forKey:) withObject:@YES withObject:kJ17Cat];
         [links addObject:hdr];
         for (int c = 0; c < 3; c++) {
-            if (!gCatSpecs[c].count) continue;
             id link = ((id (*)(id, SEL, id, id, SEL, SEL, Class, NSInteger, Class))objc_msgSend)(PSS,
                 @selector(preferenceSpecifierNamed:target:set:get:detail:cell:edit:), CatName(c), nil, NULL, NULL, catCtrl, 2, Nil);
             [link performSelector:@selector(setProperty:forKey:) withObject:@(c + 1) withObject:kJ17Cat];
@@ -2096,7 +2109,7 @@ static void OrganizeSettings(id ctrl) {
         if ([ctrl respondsToSelector:@selector(setSpecifiers:)]) [ctrl performSelector:@selector(setSpecifiers:) withObject:kept];
         else { [ctrl setValue:kept forKey:@"_specifiers"]; }
         UITableView *tv = [ctrl respondsToSelector:@selector(table)] ? [ctrl performSelector:@selector(table)] : nil;
-        [tv reloadData];
+        [UIView performWithoutAnimation:^{ [tv reloadData]; }];
     } @catch (NSException *e) { Log(@"OrganizeSettings: %@", e); }
 }
 
@@ -2403,7 +2416,7 @@ __attribute__((constructor)) static void Jynx17Init(void) {
         NSString *bid = NSBundle.mainBundle.bundleIdentifier;
         gIsSpringBoard = [bid isEqualToString:@"com.apple.springboard"];
         LoadPrefs();
-        Log(@"Jynx17 1.6.2 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
+        Log(@"Jynx17 1.6.3 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
         Log(@"hideVoicemailTab=%d hideThirdPartyCalls=%d", B(@"hideVoicemailTab"), B(@"hideThirdPartyCalls"));
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, PrefsChanged,
                                         CFSTR("com.local.jynx17/prefs.changed"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
