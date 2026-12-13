@@ -1018,12 +1018,14 @@ static void HookShutterSound(void) {
     if (alertOpts) MSHookFunction(alertOpts, (void *)new_PlayAlertWithOptions, (void **)&orig_PlayAlertWithOptions);
 }
 
-// Third-party camera (WhatsApp etc.): AVCapturePhotoOutput tells the capture service which shutter sound to play
-// through a private "shutterSound" value on the settings objects. Force it to 0 (no sound) while the switch is on.
+// Third-party camera (WhatsApp, Messenger...): AVCapturePhotoOutput asks the capture service for a shutter sound
+// through a private "shutterSound" value. We try to set it to 0 only inside capturePhotoWithSettings:delegate:.
+// If iOS rejects that (it threw an exception in 1.5.3), we retry the normal capture and never try again.
+static BOOL gSilenceNow, gSilenceRejected;
 static unsigned int (*orig_shutterSoundA)(id, SEL);
 static unsigned int (*orig_shutterSoundB)(id, SEL);
-static unsigned int new_shutterSoundA(id self, SEL _cmd) { return B(@"disableCameraShutter") ? 0 : orig_shutterSoundA(self, _cmd); }
-static unsigned int new_shutterSoundB(id self, SEL _cmd) { return B(@"disableCameraShutter") ? 0 : orig_shutterSoundB(self, _cmd); }
+static unsigned int new_shutterSoundA(id self, SEL _cmd) { return gSilenceNow ? 0 : orig_shutterSoundA(self, _cmd); }
+static unsigned int new_shutterSoundB(id self, SEL _cmd) { return gSilenceNow ? 0 : orig_shutterSoundB(self, _cmd); }
 static void HookShutterSettings(void) {
     static BOOL a, b;
     if (!a && objc_getClass("FigCaptureStillImageSettings") && class_getInstanceMethod(objc_getClass("FigCaptureStillImageSettings"), @selector(shutterSound)))
@@ -1033,12 +1035,17 @@ static void HookShutterSettings(void) {
 }
 static void (*orig_capturePhoto)(id, SEL, id, id);
 static void new_capturePhoto(id self, SEL _cmd, id settings, id delegate) {
-    if (B(@"disableCameraShutter")) {
-        HookShutterSettings(); // CMCapture classes may load late
-        SEL set = NSSelectorFromString(@"setShutterSound:");
-        if ([settings respondsToSelector:set]) ((void (*)(id, SEL, unsigned int))objc_msgSend)(settings, set, 0);
+    if (!B(@"disableCameraShutter") || gSilenceRejected) { orig_capturePhoto(self, _cmd, settings, delegate); return; }
+    HookShutterSettings(); // capture classes may load late
+    gSilenceNow = YES;
+    @try {
+        orig_capturePhoto(self, _cmd, settings, delegate);
+        gSilenceNow = NO;
+    } @catch (NSException *e) {
+        gSilenceNow = NO;
+        gSilenceRejected = YES; // iOS refused the silent settings: take the photo normally from now on
+        orig_capturePhoto(self, _cmd, settings, delegate);
     }
-    orig_capturePhoto(self, _cmd, settings, delegate);
 }
 static void InitThirdPartyShutter(void) {
     gSoundCamera = YES;
@@ -2183,7 +2190,7 @@ __attribute__((constructor)) static void Jynx17Init(void) {
         NSString *bid = NSBundle.mainBundle.bundleIdentifier;
         gIsSpringBoard = [bid isEqualToString:@"com.apple.springboard"];
         LoadPrefs();
-        Log(@"Jynx17 1.5.3 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
+        Log(@"Jynx17 1.5.4 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
         Log(@"hideVoicemailTab=%d hideThirdPartyCalls=%d", B(@"hideVoicemailTab"), B(@"hideThirdPartyCalls"));
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, PrefsChanged,
                                         CFSTR("com.local.jynx17/prefs.changed"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);

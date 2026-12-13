@@ -1,1 +1,1 @@
-{ Filter = { Executables = ( "cameracaptured", "mediaserverd" ); }; }
+{ Filter = { Executables = ( "cameracaptured", "mediaserverd", "audiomxd" ); }; }
