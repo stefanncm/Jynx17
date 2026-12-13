@@ -320,7 +320,7 @@ static void J17PickFile(UIViewController *self) {
 - (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
     if (s == 1) return @"Pick a backup file from Files, iCloud Drive, On My iPhone or anywhere else.";
     if (!self.backups.count) return nil;
-    return self.backups.count > 1 ? @"Tap a backup to restore it. Swipe left to delete one." : @"Tap the backup to restore it.";
+    return self.backups.count > 1 ? @"Tap a backup to restore it. Swipe left to delete one." : @"Tap the backup to restore it. Swipe left to delete it.";
 }
 - (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)ip {
     UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
@@ -343,20 +343,33 @@ static void J17PickFile(UIViewController *self) {
     if (!d[J17_MARKER]) d[J17_MARKER] = @1; // saved in our own backup folder
     J17ApplyBackup(self, d, [t cellForRowAtIndexPath:ip].textLabel.text);
 }
-- (BOOL)tableView:(UITableView *)t canEditRowAtIndexPath:(NSIndexPath *)ip { return ip.section == 0 && self.backups.count > 1; }
+- (BOOL)tableView:(UITableView *)t canEditRowAtIndexPath:(NSIndexPath *)ip { return ip.section == 0 && self.backups.count > 0; }
 - (void)tableView:(UITableView *)t commitEditingStyle:(UITableViewCellEditingStyle)style forRowAtIndexPath:(NSIndexPath *)ip {
     if (style != UITableViewCellEditingStyleDelete || ip.row >= (NSInteger)self.backups.count) return;
     NSString *path = self.backups[ip.row][@"path"];
-    NSError *err;
-    if (![[NSFileManager defaultManager] removeItemAtPath:path error:&err]) {
-        J17Alert(self, @"Delete Failed", err.localizedDescription ?: @"Could not delete the backup.");
-        return;
-    }
-    NSMutableArray *m = [self.backups mutableCopy];
-    [m removeObjectAtIndex:ip.row];
-    self.backups = m;
-    [t deleteRowsAtIndexPaths:@[ip] withRowAnimation:UITableViewRowAnimationAutomatic];
-    [t reloadSections:[NSIndexSet indexSetWithIndex:0] withRowAnimation:UITableViewRowAnimationNone]; // footer + swipe rule
+    NSString *when = [t cellForRowAtIndexPath:ip].textLabel.text ?: path.lastPathComponent;
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Delete Backup"
+        message:[NSString stringWithFormat:@"Delete the backup from %@? This can't be undone.", when]
+        preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:^(UIAlertAction *x) {
+        [t setEditing:NO animated:YES];
+    }]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Delete" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x) {
+        NSError *err;
+        if (![[NSFileManager defaultManager] removeItemAtPath:path error:&err]) {
+            [t setEditing:NO animated:YES];
+            J17Alert(self, @"Delete Failed", err.localizedDescription ?: @"Could not delete the backup.");
+            return;
+        }
+        NSMutableArray *m = [self.backups mutableCopy];
+        NSUInteger i = [m indexOfObjectPassingTest:^BOOL(NSDictionary *o, NSUInteger idx, BOOL *stop) { return [o[@"path"] isEqualToString:path]; }];
+        if (i != NSNotFound) [m removeObjectAtIndex:i];
+        self.backups = m;
+        if (m.count && i != NSNotFound)
+            [t deleteRowsAtIndexPaths:@[[NSIndexPath indexPathForRow:(NSInteger)i inSection:0]] withRowAnimation:UITableViewRowAnimationAutomatic];
+        [t reloadSections:[NSIndexSet indexSetWithIndex:0] withRowAnimation:m.count ? UITableViewRowAnimationNone : UITableViewRowAnimationFade];
+    }]];
+    [self presentViewController:a animated:YES completion:nil];
 }
 @end
 
@@ -393,6 +406,13 @@ static void J17_viewDidLoad(UIViewController *self, SEL _cmd) {
                                                                              action:NSSelectorFromString(@"respring")];
 }
 
+static IMP sSuperCellForRow;
+static UITableViewCell *J17_cellForRow(id self, SEL _cmd, UITableView *tv, NSIndexPath *ip) {
+    UITableViewCell *c = ((UITableViewCell *(*)(id, SEL, id, id))sSuperCellForRow)(self, _cmd, tv, ip);
+    if ([c.textLabel.text isEqualToString:@"Reset All Settings"]) c.textLabel.textColor = UIColor.systemRedColor;
+    return c;
+}
+
 static void J17MakeClass(const char *name, Class base) {
     if (objc_getClass(name)) return;
     Class c = objc_allocateClassPair(base, name, 0);
@@ -403,6 +423,7 @@ static void J17MakeClass(const char *name, Class base) {
     class_addMethod(c, NSSelectorFromString(@"backupPrefs"), (IMP)J17_backupPrefs, "v@:");
     class_addMethod(c, NSSelectorFromString(@"restorePrefs"), (IMP)J17_restorePrefs, "v@:");
     class_addMethod(c, NSSelectorFromString(@"resetPrefs"), (IMP)J17_resetPrefs, "v@:");
+    if (sSuperCellForRow) class_addMethod(c, @selector(tableView:cellForRowAtIndexPath:), (IMP)J17_cellForRow, "@@:@@");
     objc_registerClassPair(c);
 }
 
@@ -410,6 +431,8 @@ __attribute__((constructor)) static void J17RegisterController(void) {
     Class base = objc_getClass("PSListController");
     if (!base) return;
     sSuperViewDidLoad = class_getMethodImplementation(base, @selector(viewDidLoad));
+    if (class_getInstanceMethod(base, @selector(tableView:cellForRowAtIndexPath:)))
+        sSuperCellForRow = class_getMethodImplementation(base, @selector(tableView:cellForRowAtIndexPath:));
     J17MakeClass("J17RootListController", base);
     J17MakeClass("J17SubListController", base);
 }
