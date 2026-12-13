@@ -1787,7 +1787,7 @@ __attribute__((constructor)) static void Jynx17Init(void) {
         WriteReport();
 
         if (gIsSpringBoard) {
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(15 * NSEC_PER_SEC)), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(45 * NSEC_PER_SEC)), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
                 ProbeClasses(@[@"MediaRemoteUI", @"MediaControls", @"ControlCenter"], @"(Volume|Slider)");
                 WriteReport();
             });
