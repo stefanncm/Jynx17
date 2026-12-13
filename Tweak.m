@@ -1515,6 +1515,26 @@ static void RoundModuleView(UIView *v) {
     }
 }
 static void (*orig_ccContainer_layout)(UIView *, SEL);
+// Sliders reset their own corner radius after the expand animation: force our value in their setters.
+static void ForceRadiusSetter(const char *clsName, NSString *selName) {
+    Class c = objc_getClass(clsName);
+    SEL sel = NSSelectorFromString(selName);
+    if (!c || !class_getInstanceMethod(c, sel)) return;
+    IMP *slot = calloc(1, sizeof(IMP));
+    IMP imp = imp_implementationWithBlock(^(UIView *self, CGFloat r) {
+        if (B(@"useRoundedCCModules") && [self isKindOfClass:UIView.class] && self.bounds.size.width > 20 && self.bounds.size.height > 20)
+            r = ModuleRadius(self.bounds.size);
+        ((void (*)(id, SEL, CGFloat))*slot)(self, sel, r);
+    });
+    MSHookMessageEx(c, sel, imp, slot);
+    Log(@"hooked -[%s %@] (forced radius)", clsName, selName);
+}
+static void HookSliderRadiusSetters(void) {
+    for (NSString *cls in @[@"CCUIContinuousSliderView", @"CCUISteppedSliderView", @"_CCUIBaseSliderContentView", @"CCUIContentModuleContentContainerView", @"CCUIButtonModuleView"])
+        for (NSString *sel in @[@"setContinuousSliderCornerRadius:", @"setContinuousCornerRadius:", @"_setContinuousCornerRadius:"])
+            ForceRadiusSetter(cls.UTF8String, sel);
+}
+
 // The expanded platter is drawn next to the module content (same size), not inside it: round those too.
 static void RoundModuleSiblings(UIView *content) {
     UIView *parent = content.superview;
@@ -1538,6 +1558,11 @@ static void new_ccContainer_layout(UIView *self, SEL _cmd) {
     if (!B(@"useRoundedCCModules")) return;
     RoundModuleView(self);
     RoundModuleSiblings(self);
+    __weak UIView *weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UIView *v = weakSelf;
+        if (v && B(@"useRoundedCCModules")) { RoundModuleView(v); RoundModuleSiblings(v); }
+    });
 }
 static void (*orig_ccModuleContainer_layout)(UIView *, SEL);
 static void new_ccModuleContainer_layout(UIView *self, SEL _cmd) {
@@ -1615,7 +1640,8 @@ static void new_btTapped(id self, SEL _cmd, id sender) { orig_btTapped(self, _cm
 
 // The connectivity module is a bundle that loads the first time Control Center opens: hook it then.
 static void TryHookCCModules(void) {
-    static BOOL statusDone, labelDone, containerDone, wifiDone, btDone;
+    static BOOL statusDone, labelDone, containerDone, wifiDone, btDone, sliderDone;
+    if (!sliderDone && objc_getClass("CCUIContinuousSliderView")) { HookSliderRadiusSetters(); sliderDone = YES; }
     if (!statusDone && objc_getClass("CCUIStatusLabelViewController"))
         { Hook("CCUIStatusLabelViewController", NSSelectorFromString(@"updateStatusText:subtitle:animated:"), (IMP)new_ccStatusUpdate, (IMP *)&orig_ccStatusUpdate); statusDone = YES; }
     if (!labelDone && objc_getClass("CCUIStatusLabel")) {
@@ -1716,7 +1742,7 @@ __attribute__((constructor)) static void Jynx17Init(void) {
         NSString *bid = NSBundle.mainBundle.bundleIdentifier;
         gIsSpringBoard = [bid isEqualToString:@"com.apple.springboard"];
         LoadPrefs();
-        Log(@"Jynx17 1.1.3 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
+        Log(@"Jynx17 1.1.4 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
         Log(@"hideVoicemailTab=%d hideThirdPartyCalls=%d", B(@"hideVoicemailTab"), B(@"hideThirdPartyCalls"));
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, PrefsChanged,
                                         CFSTR("com.local.jynx17/prefs.changed"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
