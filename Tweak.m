@@ -614,10 +614,19 @@ static BOOL (*orig_iconsFlyIn)(id, SEL);
 static BOOL new_iconsFlyIn(id self, SEL _cmd) { return B(@"disableIconFlyIn") ? NO : orig_iconsFlyIn(self, _cmd); }
 
 // Lock screen camera swipe
-static BOOL (*orig_allowsCamera)(id, SEL, id *);
-static BOOL new_allowsCamera(id self, SEL _cmd, id *explanation) {
-    if (B(@"disableLSCamera")) return NO;
-    return orig_allowsCamera(self, _cmd, explanation);
+// Only the swipe is blocked: the camera page is the right-most page of the Lock Screen's scroll view,
+// so the scroll view is kept from moving onto it. The camera capability itself stays on, so the
+// Camera quick-action button keeps working (it used to turn grey when the capability was switched off).
+static void (*orig_CSScroll_setBounds)(UIScrollView *, SEL, CGRect);
+static void new_CSScroll_setBounds(UIScrollView *self, SEL _cmd, CGRect b) {
+    if (B(@"disableLSCamera")) {
+        CGFloat w = self.bounds.size.width;
+        if (w > 0 && self.contentSize.width >= 2 * w - 1) {
+            CGFloat limit = self.contentSize.width - 2 * w; // start of the page before the camera page
+            if (b.origin.x > limit) b.origin.x = limit;
+        }
+    }
+    orig_CSScroll_setBounds(self, _cmd, b);
 }
 
 // Lock screen swipe to the widgets (Today) page
@@ -670,7 +679,7 @@ static void InitSpringBoard(void) {
     Hook("SBUIPasscodeLockViewWithKeypad", @selector(layoutSubviews), (IMP)new_PasscodeView_layout, (IMP *)&orig_PasscodeView_layout);
     Hook("CSQuickActionsView", @selector(layoutSubviews), (IMP)new_QuickActions_layout, (IMP *)&orig_QuickActions_layout);
     Hook("CSCoverSheetTransitionSettings", @selector(iconsFlyIn), (IMP)new_iconsFlyIn, (IMP *)&orig_iconsFlyIn);
-    HookAnywhere(@selector(_allowsCapabilityLockScreenCameraWithExplanation:), kSBImages(), (IMP)new_allowsCamera, (IMP *)&orig_allowsCamera);
+    Hook("CSScrollView", @selector(setBounds:), (IMP)new_CSScroll_setBounds, (IMP *)&orig_CSScroll_setBounds);
     HookAnywhere(@selector(_allowsCapabilityLockScreenTodayViewWithExplanation:), kSBImages(), (IMP)new_allowsToday, (IMP *)&orig_allowsToday);
     HookAnywhere(NSSelectorFromString(@"_allowsCapabilityTodayViewWithExplanation:"), kSBImages(), (IMP)new_allowsToday2, (IMP *)&orig_allowsToday2);
     Hook("SBDefaultCoverSheetContext", NSSelectorFromString(@"_todayViewControllerIfAvailable"), (IMP)new_todayIfAvailable, (IMP *)&orig_todayIfAvailable);
@@ -2526,7 +2535,7 @@ __attribute__((constructor)) static void Orbit17Init(void) {
         NSString *bid = NSBundle.mainBundle.bundleIdentifier;
         gIsSpringBoard = [bid isEqualToString:@"com.apple.springboard"];
         LoadPrefs();
-        Log(@"Orbit17 1.7.3 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
+        Log(@"Orbit17 1.7.4 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
         Log(@"hideVoicemailTab=%d hideThirdPartyCalls=%d", B(@"hideVoicemailTab"), B(@"hideThirdPartyCalls"));
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, PrefsChanged,
                                         CFSTR("com.local.orbit17/prefs.changed"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
