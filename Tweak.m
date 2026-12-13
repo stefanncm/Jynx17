@@ -2038,14 +2038,20 @@ static void OrganizeSettings(id ctrl) {
             NSString *gid = header && [header respondsToSelector:@selector(identifier)] ? [header performSelector:@selector(identifier)] : nil;
             // Apple's group IDs on the Settings main page (iOS 16/17)
             BOOL appsGroup = [gid isEqualToString:@"THIRD_PARTY_GROUP"];
-            BOOL systemGroup = [@[@"ACCOUNTS_GROUP", @"MEDIA_GROUP", @"VIDEO_SUBSCRIBER_GROUP"] containsObject:gid ?: @""];
+            BOOL systemGroup = [@[@"ACCOUNTS_GROUP", @"MEDIA_GROUP"] containsObject:gid ?: @""];
             for (id sp in items) {
                 NSString *sid = [sp respondsToSelector:@selector(identifier)] ? [sp performSelector:@selector(identifier)] : nil;
                 if ([@[@"STORE", @"PASSBOOK"] containsObject:sid ?: @""]) systemGroup = YES; // App Store + Wallet group
             }
             NSMutableArray *stay = [NSMutableArray array];
+            BOOL sectionStarted = NO;
             for (id sp in items) {
                 if (SpecIsOurs(sp)) continue; // our own links: rebuilt below
+                if (!SpecIsTweak(sp) && systemGroup && !appsGroup && !sectionStarted) {
+                    // System Apps keeps Apple's sections: start a new one for this group
+                    [gCatSpecs[2] addObject:((id (*)(id, SEL))objc_msgSend)(objc_getClass("PSSpecifier"), @selector(emptyGroupSpecifier))];
+                    sectionStarted = YES;
+                }
                 int cat = SpecIsTweak(sp) ? 0 : appsGroup ? 1 : systemGroup ? 2 : -1;
                 if (cat < 0) { [stay addObject:sp]; continue; }
                 if (![gCatSpecs[cat] containsObject:sp]) [gCatSpecs[cat] addObject:sp];
@@ -2150,7 +2156,7 @@ static id J17Cat_specifiers(id self, SEL _cmd) {
     id me = [self respondsToSelector:@selector(specifier)] ? [self performSelector:@selector(specifier)] : nil;
     int c = [[me performSelector:@selector(propertyForKey:) withObject:kJ17Cat] intValue] - 1;
     NSMutableArray *out = [NSMutableArray array];
-    [out addObject:((id (*)(id, SEL))objc_msgSend)(objc_getClass("PSSpecifier"), @selector(emptyGroupSpecifier))];
+    if (c != 2) [out addObject:((id (*)(id, SEL))objc_msgSend)(objc_getClass("PSSpecifier"), @selector(emptyGroupSpecifier))];
     if (c >= 0 && c < 3) {
         NSArray *items = [gCatSpecs[c] sortedArrayUsingComparator:^NSComparisonResult(id a, id b) {
             return [[a performSelector:@selector(name)] localizedCaseInsensitiveCompare:[b performSelector:@selector(name)] ?: @""];
@@ -2416,7 +2422,7 @@ __attribute__((constructor)) static void Jynx17Init(void) {
         NSString *bid = NSBundle.mainBundle.bundleIdentifier;
         gIsSpringBoard = [bid isEqualToString:@"com.apple.springboard"];
         LoadPrefs();
-        Log(@"Jynx17 1.6.3 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
+        Log(@"Jynx17 1.6.4 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
         Log(@"hideVoicemailTab=%d hideThirdPartyCalls=%d", B(@"hideVoicemailTab"), B(@"hideThirdPartyCalls"));
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, PrefsChanged,
                                         CFSTR("com.local.jynx17/prefs.changed"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
