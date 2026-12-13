@@ -8,7 +8,7 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>Asks before a call is started. Reopen the apps (or respring) after changing.</string>
+			<string>Asks before a call is started. The WhatsApp popup closes after 3 seconds, because WhatsApp cancels a call that waits longer. Reopen the apps (or respring) after changing.</string>
 			<key>label</key>
 			<string>Call Confirmation</string>
 		</dict>

@@ -1630,18 +1630,34 @@ static UIViewController *TopViewController(void) {
 }
 
 // Ask, then run `go` only if the user taps Call. Returns NO if no alert could be shown (caller proceeds normally).
-static BOOL ConfirmCall(NSString *title, NSString *target, void (^go)(void)) {
+// timeout > 0: the popup closes by itself after that many seconds (WhatsApp gives up on a held call after a few seconds).
+static BOOL ConfirmCallTimed(NSString *title, NSString *target, NSInteger timeout, void (^go)(void)) {
     UIViewController *vc = TopViewController();
     if (!vc) return NO;
-    NSString *msg = target.length ? [NSString stringWithFormat:@"Call %@?", target] : @"Start this call?";
-    UIAlertController *a = [UIAlertController alertControllerWithTitle:title message:msg preferredStyle:UIAlertControllerStyleAlert];
+    NSString *question = target.length ? [NSString stringWithFormat:@"Call %@?", target] : @"Start this call?";
+    NSString *(^message)(NSInteger) = ^NSString *(NSInteger left) {
+        return timeout > 0 ? [NSString stringWithFormat:@"%@\nCloses in %ld", question, (long)left] : question;
+    };
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:title message:message(timeout) preferredStyle:UIAlertControllerStyleAlert];
     [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
     [a addAction:[UIAlertAction actionWithTitle:@"Call" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
         gCallBypass = YES; go(); gCallBypass = NO;
     }]];
     [vc presentViewController:a animated:YES completion:nil];
+    if (timeout > 0) {
+        __weak UIAlertController *weakA = a;
+        for (NSInteger i = 1; i <= timeout; i++) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(i * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                UIAlertController *al = weakA;
+                if (!al || !al.presentingViewController) return;          // already answered
+                if (i < timeout) al.message = message(timeout - i);
+                else [al dismissViewControllerAnimated:YES completion:nil]; // time's up: nothing is called
+            });
+        }
+    }
     return YES;
 }
+static BOOL ConfirmCall(NSString *title, NSString *target, void (^go)(void)) { return ConfirmCallTimed(title, target, 0, go); }
 
 // What kind of call a TUDialRequest is: 0 none/unknown, 1 phone, 2 FaceTime
 static NSInteger DialKind(id req, BOOL *video, NSString **target) {
@@ -1706,21 +1722,21 @@ static void new_cxRequest(id self, SEL _cmd, id transaction, id completion) {
     NSArray *actions = Call0(transaction, @"actions");
     NSString *title = [actions isKindOfClass:NSArray.class] ? WhatsAppTitle(actions) : nil;
     id comp = [completion copy];
-    if (title && ConfirmCall(title, nil, ^{ orig_cxRequest(self, _cmd, transaction, comp); })) return;
+    if (title && ConfirmCallTimed(title, nil, 3, ^{ orig_cxRequest(self, _cmd, transaction, comp); })) return;
     orig_cxRequest(self, _cmd, transaction, completion);
 }
 static void (*orig_cxRequestAction)(id, SEL, id, id);
 static void new_cxRequestAction(id self, SEL _cmd, id action, id completion) {
     NSString *title = action ? WhatsAppTitle(@[action]) : nil;
     id comp = [completion copy];
-    if (title && ConfirmCall(title, nil, ^{ orig_cxRequestAction(self, _cmd, action, comp); })) return;
+    if (title && ConfirmCallTimed(title, nil, 3, ^{ orig_cxRequestAction(self, _cmd, action, comp); })) return;
     orig_cxRequestAction(self, _cmd, action, completion);
 }
 static void (*orig_cxRequestActions)(id, SEL, id, id);
 static void new_cxRequestActions(id self, SEL _cmd, id actions, id completion) {
     NSString *title = [actions isKindOfClass:NSArray.class] ? WhatsAppTitle(actions) : nil;
     id comp = [completion copy];
-    if (title && ConfirmCall(title, nil, ^{ orig_cxRequestActions(self, _cmd, actions, comp); })) return;
+    if (title && ConfirmCallTimed(title, nil, 3, ^{ orig_cxRequestActions(self, _cmd, actions, comp); })) return;
     orig_cxRequestActions(self, _cmd, actions, completion);
 }
 
@@ -1785,7 +1801,7 @@ __attribute__((constructor)) static void Jynx17Init(void) {
         NSString *bid = NSBundle.mainBundle.bundleIdentifier;
         gIsSpringBoard = [bid isEqualToString:@"com.apple.springboard"];
         LoadPrefs();
-        Log(@"Jynx17 1.3.1 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
+        Log(@"Jynx17 1.3.2 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
         Log(@"hideVoicemailTab=%d hideThirdPartyCalls=%d", B(@"hideVoicemailTab"), B(@"hideThirdPartyCalls"));
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, PrefsChanged,
                                         CFSTR("com.local.jynx17/prefs.changed"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
