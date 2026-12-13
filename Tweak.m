@@ -1682,13 +1682,6 @@ static void new_dialCompletion(id self, SEL _cmd, id req, id completion) {
         ConfirmCall(title, target, ^{ orig_dialCompletion(self, _cmd, req, comp); })) return;
     orig_dialCompletion(self, _cmd, req, completion);
 }
-static id (*orig_dial)(id, SEL, id);
-static id new_dial(id self, SEL _cmd, id req) {
-    NSString *title = nil, *target = nil;
-    if (ShouldConfirmDial(req, &title, &target) &&
-        ConfirmCall(title, target, ^{ orig_dial(self, _cmd, req); })) return nil;
-    return orig_dial(self, _cmd, req);
-}
 
 // WhatsApp: outgoing calls are CallKit "start call" transactions
 static BOOL IsWhatsApp(void) {
@@ -1740,8 +1733,6 @@ static void InitCallConfirm(void) {
                 Hook("TUCallCenter", NSSelectorFromString(@"launchAppForDialRequest:completion:"), (IMP)new_launchForDial, (IMP *)&orig_launchForDial);
             if (class_getInstanceMethod(objc_getClass("TUCallCenter"), NSSelectorFromString(@"dialWithRequest:completion:")))
                 Hook("TUCallCenter", NSSelectorFromString(@"dialWithRequest:completion:"), (IMP)new_dialCompletion, (IMP *)&orig_dialCompletion);
-            if (class_getInstanceMethod(objc_getClass("TUCallCenter"), NSSelectorFromString(@"dialWithRequest:")))
-                Hook("TUCallCenter", NSSelectorFromString(@"dialWithRequest:"), (IMP)new_dial, (IMP *)&orig_dial);
         }
     }
     if (B(@"confirmWhatsAppCalls") && IsWhatsApp()) {
