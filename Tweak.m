@@ -1460,38 +1460,59 @@ static void new_ccPresent(id self, SEL _cmd, BOOL animated, id completion) {
 }
 
 // Use Rounded Modules: 1x1 tiles -> circles, tall/wide tiles -> capsules, big squares -> rounded squares.
+static const CGFloat kLargeModuleRadius = 36; // corners of a 2x2 tile (half a 1x1 tile)
+static BOOL IsNarrow(CGSize sz) {        // sliders, Focus and other 1-wide modules (also expanded sliders)
+    CGFloat mn = MIN(sz.width, sz.height), mx = MAX(sz.width, sz.height);
+    return mn <= 160 && mx / mn > 1.6;
+}
 static CGFloat ModuleRadius(CGSize sz) {
-    BOOL square = fabs(sz.width - sz.height) < 4;
-    if (square && sz.width > 110) return (sz.width - 15) / 4;   // 2x2: corners match a 1x1 circle
-    return MIN(sz.width, sz.height) / 2;                       // 1x1 circle, 1x2 / 2x1 capsule
+    CGFloat mn = MIN(sz.width, sz.height);
+    if (mn <= 110 || IsNarrow(sz)) return mn / 2;       // 1x1 circle, 1x2 / 2x1 capsule, expanded slider capsule
+    return kLargeModuleRadius;                          // 2x2 tiles and expanded modules: rounded rectangle
 }
 static void ApplyRadius(UIView *v, CGFloat r) {
     if (v.layer.cornerRadius != r) v.layer.cornerRadius = r;
     if (v.layer.cornerCurve != kCACornerCurveCircular) v.layer.cornerCurve = kCACornerCurveCircular;
-    for (NSString *k in @[@"setContinuousSliderCornerRadius:", @"setContinuousCornerRadius:", @"_setContinuousCornerRadius:"]) {
+    for (NSString *k in @[@"setContinuousSliderCornerRadius:", @"setContinuousCornerRadius:", @"_setContinuousCornerRadius:", @"setGlyphCornerRadius:"]) {
         SEL sel = NSSelectorFromString(k);
-        if ([v respondsToSelector:sel]) { ((void (*)(id, SEL, CGFloat))objc_msgSend)(v, sel, r); break; }
+        if ([v respondsToSelector:sel]) ((void (*)(id, SEL, CGFloat))objc_msgSend)(v, sel, r);
     }
 }
-// Round the module and every full-size layer inside it (backgrounds, sliders), so expanded sliders match.
-static void RoundFullSizeLayers(UIView *v, CGSize size, CGFloat r, int depth) {
-    if (depth > 4) return;
+// Round every layer that is (nearly) as big as the module, each by its own size, so expanded sliders match.
+static void RoundInnerLayers(UIView *v, CGSize size, int depth) {
+    if (depth > 5) return;
     for (UIView *sv in v.subviews) {
         CGSize s2 = sv.bounds.size;
-        if (fabs(s2.width - size.width) < 3 && fabs(s2.height - size.height) < 3) {
-            ApplyRadius(sv, r);
+        if (s2.width >= size.width - 16 && s2.height >= size.height - 16 && s2.width > 20 && s2.height > 20) {
+            ApplyRadius(sv, ModuleRadius(s2));
             if (!sv.clipsToBounds && ![sv isKindOfClass:UIVisualEffectView.class]) sv.clipsToBounds = YES;
         }
-        RoundFullSizeLayers(sv, size, r, depth + 1);
+        RoundInnerLayers(sv, size, depth + 1);
+    }
+}
+static void DumpModule(UIView *v, int depth, NSMutableString *out) {
+    if (depth > 5) return;
+    for (UIView *sv in v.subviews) {
+        [out appendFormat:@"%@%@ %@ r=%.0f mask=%d\n", [@"" stringByPaddingToLength:depth * 2 withString:@" " startingAtIndex:0],
+            NSStringFromClass(sv.class), NSStringFromCGSize(sv.bounds.size), sv.layer.cornerRadius, sv.layer.mask != nil];
+        DumpModule(sv, depth + 1, out);
     }
 }
 static void RoundModuleView(UIView *v) {
     CGSize sz = v.bounds.size;
     if (sz.width < 20 || sz.height < 20) return; // rounded in every state, expanded (long press) included
-    CGFloat r = ModuleRadius(sz);
-    ApplyRadius(v, r);
+    ApplyRadius(v, ModuleRadius(sz));
     if (!v.clipsToBounds) v.clipsToBounds = YES;
-    RoundFullSizeLayers(v, sz, r, 0);
+    RoundInnerLayers(v, sz, 0);
+    // Log the layout of the first two expanded slider modules (volume / brightness) for diagnosis
+    static int dumps = 0;
+    if (dumps < 2 && IsNarrow(sz) && MIN(sz.width, sz.height) > 110) {
+        dumps++;
+        NSMutableString *out = [NSMutableString string];
+        DumpModule(v, 0, out);
+        Log(@"expanded slider module %@:\n%@", NSStringFromCGSize(sz), out);
+        WriteReport();
+    }
 }
 static void (*orig_ccContainer_layout)(UIView *, SEL);
 static void new_ccContainer_layout(UIView *self, SEL _cmd) { orig_ccContainer_layout(self, _cmd); if (B(@"useRoundedCCModules")) RoundModuleView(self); }
@@ -1656,7 +1677,7 @@ __attribute__((constructor)) static void Jynx17Init(void) {
         NSString *bid = NSBundle.mainBundle.bundleIdentifier;
         gIsSpringBoard = [bid isEqualToString:@"com.apple.springboard"];
         LoadPrefs();
-        Log(@"Jynx17 1.1.1 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
+        Log(@"Jynx17 1.1.2 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
         Log(@"hideVoicemailTab=%d hideThirdPartyCalls=%d", B(@"hideVoicemailTab"), B(@"hideThirdPartyCalls"));
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, PrefsChanged,
                                         CFSTR("com.local.jynx17/prefs.changed"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
