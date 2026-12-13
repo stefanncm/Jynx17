@@ -1518,7 +1518,7 @@ static void RoundModuleView(UIView *v) {
             [stack addObjectsFromArray:x.subviews];
         }
     }
-    if (dumps < 4 && MIN(sz.width, sz.height) > 110 && (hasMedia || IsNarrow(sz))) {
+    if (dumps < 0 && hasMedia) {
         dumps++;
         NSMutableString *out = [NSMutableString string];
         DumpModule(v.superview ?: v, 0, out);
@@ -1545,6 +1545,35 @@ static void HookSliderRadiusSetters(void) {
     for (NSString *cls in @[@"CCUIContinuousSliderView", @"CCUISteppedSliderView", @"_CCUIBaseSliderContentView", @"CCUIContentModuleContentContainerView", @"CCUIButtonModuleView"])
         for (NSString *sel in @[@"setContinuousSliderCornerRadius:", @"setContinuousCornerRadius:", @"_setContinuousCornerRadius:"])
             ForceRadiusSetter(cls.UTF8String, sel);
+}
+
+// ControlCenter18 (another tweak) draws its own Volume slider (C18VolumeView), often shaped by a mask outline.
+static void CapsuleMasks(UIView *v, int depth) {
+    if (depth > 4) return;
+    CGSize sz = v.bounds.size;
+    if (sz.width > 20 && sz.height > 20) {
+        CGFloat r = ModuleRadius(sz);
+        ApplyRadius(v, r);
+        CALayer *mask = v.layer.mask;
+        if ([mask isKindOfClass:CAShapeLayer.class]) {
+            CGRect b = mask.bounds.size.width > 0 ? mask.bounds : v.bounds;
+            ((CAShapeLayer *)mask).path = [UIBezierPath bezierPathWithRoundedRect:b cornerRadius:ModuleRadius(b.size)].CGPath;
+        }
+    }
+    for (UIView *sv in v.subviews) {
+        CGSize s2 = sv.bounds.size;
+        if (s2.width >= sz.width - 16 && s2.height >= sz.height - 16) CapsuleMasks(sv, depth + 1);
+    }
+}
+static void (*orig_c18Volume_layout)(UIView *, SEL);
+static void new_c18Volume_layout(UIView *self, SEL _cmd) {
+    orig_c18Volume_layout(self, _cmd);
+    if (!B(@"useRoundedCCModules")) return;
+    CapsuleMasks(self, 0);
+    static int cl = 0;
+    if (cl < 2) { cl++; Log(@"C18VolumeView %@ rounded (mask %@)", NSStringFromCGSize(self.bounds.size), NSStringFromClass(self.layer.mask.class)); WriteReport(); }
+    __weak UIView *weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{ UIView *v = weakSelf; if (v && B(@"useRoundedCCModules")) CapsuleMasks(v, 0); });
 }
 
 // The expanded platter is drawn next to the module content (same size), not inside it: round those too.
@@ -1654,6 +1683,8 @@ static void new_btTapped(id self, SEL _cmd, id sender) { orig_btTapped(self, _cm
 static void TryHookCCModules(void) {
     static BOOL statusDone, labelDone, containerDone, wifiDone, btDone, sliderDone;
     if (!sliderDone && objc_getClass("CCUIContinuousSliderView")) { HookSliderRadiusSetters(); sliderDone = YES; }
+    static BOOL c18Done;
+    if (!c18Done && objc_getClass("C18VolumeView")) { Hook("C18VolumeView", @selector(layoutSubviews), (IMP)new_c18Volume_layout, (IMP *)&orig_c18Volume_layout); c18Done = YES; }
     if (!statusDone && objc_getClass("CCUIStatusLabelViewController"))
         { Hook("CCUIStatusLabelViewController", NSSelectorFromString(@"updateStatusText:subtitle:animated:"), (IMP)new_ccStatusUpdate, (IMP *)&orig_ccStatusUpdate); statusDone = YES; }
     if (!labelDone && objc_getClass("CCUIStatusLabel")) {
@@ -1754,7 +1785,7 @@ __attribute__((constructor)) static void Jynx17Init(void) {
         NSString *bid = NSBundle.mainBundle.bundleIdentifier;
         gIsSpringBoard = [bid isEqualToString:@"com.apple.springboard"];
         LoadPrefs();
-        Log(@"Jynx17 1.1.5 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
+        Log(@"Jynx17 1.1.6 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
         Log(@"hideVoicemailTab=%d hideThirdPartyCalls=%d", B(@"hideVoicemailTab"), B(@"hideThirdPartyCalls"));
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, PrefsChanged,
                                         CFSTR("com.local.jynx17/prefs.changed"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
@@ -1788,7 +1819,6 @@ __attribute__((constructor)) static void Jynx17Init(void) {
 
         if (gIsSpringBoard) {
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(45 * NSEC_PER_SEC)), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-                ProbeClasses(@[@"MediaRemoteUI", @"MediaControls", @"ControlCenter"], @"(Volume|Slider)");
                 WriteReport();
             });
         } else {
