@@ -66,9 +66,39 @@
 			<key>detail</key>
 			<string>J17SubListController</string>
 			<key>label</key>
-			<string>Miscellaneous</string>
+			<string>App Store</string>
 			<key>plistName</key>
-			<string>Miscellaneous</string>
+			<string>AppStore</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSLinkCell</string>
+			<key>detail</key>
+			<string>J17SubListController</string>
+			<key>label</key>
+			<string>Safari</string>
+			<key>plistName</key>
+			<string>Safari</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSLinkCell</string>
+			<key>detail</key>
+			<string>J17SubListController</string>
+			<key>label</key>
+			<string>Camera</string>
+			<key>plistName</key>
+			<string>Camera</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSLinkCell</string>
+			<key>detail</key>
+			<string>J17SubListController</string>
+			<key>label</key>
+			<string>WhatsApp</string>
+			<key>plistName</key>
+			<string>WhatsApp</string>
 		</dict>
 		<dict>
 			<key>cell</key>
