@@ -104,6 +104,28 @@
 			<key>label</key>
 			<string>Disable Charging Sound</string>
 		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>Hides the full-screen CarPlay splash on the iPhone when CarPlay connects. The car screen is not affected. Respring after changing.</string>
+			<key>label</key>
+			<string>CarPlay</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.local.orbit17/prefs.changed</string>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.local.orbit17</string>
+			<key>key</key>
+			<string>disableCarPlayPopup</string>
+			<key>label</key>
+			<string>Disable CarPlay Popup</string>
+		</dict>
 	</array>
 	<key>title</key>
 	<string>Settings</string>

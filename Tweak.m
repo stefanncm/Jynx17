@@ -1165,6 +1165,59 @@ static void InitKeyboard(void) {
     Hook("UISystemKeyboardDockController", @selector(viewDidLayoutSubviews), (IMP)new_dock_layout, (IMP *)&orig_dock_layout);
 }
 
+
+#pragma mark - Settings: CarPlay popup on the iPhone screen
+
+// When CarPlay connects, SpringBoard shows a full-screen "CarPlay" splash on the phone.
+// We hide any SpringBoard window on the PHONE's screen whose window / view controller class names mention CarPlay
+// (the car's own screen is never touched). Everything that appears is also written to the report so the
+// exact class can be targeted if this guess misses.
+static NSMutableSet *gSeenWindows;
+static NSString *WindowDescription(UIWindow *w) {
+    NSMutableArray *parts = [NSMutableArray arrayWithObject:NSStringFromClass(w.class)];
+    UIViewController *vc = w.rootViewController;
+    for (int i = 0; vc && i < 6; i++) { [parts addObject:NSStringFromClass(vc.class)]; vc = vc.presentedViewController; }
+    for (UIViewController *c in w.rootViewController.childViewControllers) [parts addObject:NSStringFromClass(c.class)];
+    return [parts componentsJoinedByString:@" > "];
+}
+static BOOL CheckCarPlayWindow(UIWindow *w) {
+    if (!gIsSpringBoard || w.screen != UIScreen.mainScreen) return NO;
+    NSString *d = WindowDescription(w);
+    BOOL carplay = [d rangeOfString:@"carplay" options:NSCaseInsensitiveSearch].location != NSNotFound;
+    if (!gSeenWindows) gSeenWindows = [NSMutableSet set];
+    if (![gSeenWindows containsObject:d] && gSeenWindows.count < 60) {
+        [gSeenWindows addObject:d];
+        Log(@"window shown%@: %@", carplay ? @" [CARPLAY]" : @"", d);
+        WriteReport();
+    }
+    return carplay && B(@"disableCarPlayPopup");
+}
+static void (*orig_Win_setHidden)(UIWindow *, SEL, BOOL);
+static void new_Win_setHidden(UIWindow *self, SEL _cmd, BOOL hidden) {
+    if (!hidden && CheckCarPlayWindow(self)) { orig_Win_setHidden(self, _cmd, YES); return; }
+    orig_Win_setHidden(self, _cmd, hidden);
+}
+static void (*orig_Win_makeKeyAndVisible)(UIWindow *, SEL);
+static void new_Win_makeKeyAndVisible(UIWindow *self, SEL _cmd) {
+    if (CheckCarPlayWindow(self)) { orig_Win_setHidden(self, @selector(setHidden:), YES); return; }
+    orig_Win_makeKeyAndVisible(self, _cmd);
+}
+// The splash may also be an app brought to the front: log which one.
+static void (*orig_frontDisplayDidChange)(id, SEL, id);
+static void new_frontDisplayDidChange(id self, SEL _cmd, id display) {
+    orig_frontDisplayDidChange(self, _cmd, display);
+    NSString *bid = [display respondsToSelector:@selector(bundleIdentifier)] ? [display performSelector:@selector(bundleIdentifier)] : nil;
+    if ([bid rangeOfString:@"carplay" options:NSCaseInsensitiveSearch].location != NSNotFound || [NSStringFromClass([display class]) rangeOfString:@"CarPlay"].location != NSNotFound) {
+        Log(@"front display: %@ %@", NSStringFromClass([display class]), bid);
+        WriteReport();
+    }
+}
+static void HookCarPlayPopup(void) {
+    Hook("UIWindow", @selector(setHidden:), (IMP)new_Win_setHidden, (IMP *)&orig_Win_setHidden);
+    Hook("UIWindow", @selector(makeKeyAndVisible), (IMP)new_Win_makeKeyAndVisible, (IMP *)&orig_Win_makeKeyAndVisible);
+    Hook("SpringBoard", @selector(frontDisplayDidChange:), (IMP)new_frontDisplayDidChange, (IMP *)&orig_frontDisplayDidChange);
+}
+
 static void InitSpringBoardSection(void) {
     Hook("SBHomeScreenView", @selector(didMoveToWindow), (IMP)new_HomeScreen_didMove, (IMP *)&orig_HomeScreen_didMove);
     Hook("SBIconView", @selector(applicationShortcutItems), (IMP)new_IconView_shortcuts, (IMP *)&orig_IconView_shortcuts);
@@ -1188,6 +1241,7 @@ static void InitSpringBoardSection(void) {
     HookAnywhere(@selector(playScreenshotSound), @[@"SpringBoard", @"Screenshot"], (IMP)new_playScreenshotSound, (IMP *)&orig_playScreenshotSound);
     HookShutterSound();
     HookChargingChime();
+    HookCarPlayPopup();
 }
 
 
@@ -2476,7 +2530,7 @@ __attribute__((constructor)) static void Orbit17Init(void) {
         NSString *bid = NSBundle.mainBundle.bundleIdentifier;
         gIsSpringBoard = [bid isEqualToString:@"com.apple.springboard"];
         LoadPrefs();
-        Log(@"Orbit17 1.7.2 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
+        Log(@"Orbit17 1.7.3 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
         Log(@"hideVoicemailTab=%d hideThirdPartyCalls=%d", B(@"hideVoicemailTab"), B(@"hideThirdPartyCalls"));
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, PrefsChanged,
                                         CFSTR("com.local.orbit17/prefs.changed"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
