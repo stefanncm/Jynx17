@@ -1583,6 +1583,37 @@ static void new_c18Volume_layout(UIView *self, SEL _cmd) {
     dispatch_async(dispatch_get_main_queue(), ^{ UIView *v = weakSelf; if (v && B(@"useRoundedCCModules")) CapsuleMasks(v, 0); });
 }
 
+// iOS 17's expanded Volume is drawn by MediaControls (MRU...), not by ControlCenterUIKit sliders.
+static void HookMediaVolumeLayout(const char *clsName) {
+    Class c = objc_getClass(clsName);
+    if (!c) return;
+    SEL sel = @selector(layoutSubviews);
+    IMP *slot = calloc(1, sizeof(IMP));
+    NSString *name = @(clsName);
+    IMP imp = imp_implementationWithBlock(^(UIView *self) {
+        ((void (*)(id, SEL))*slot)(self, sel);
+        if (!B(@"useRoundedCCModules")) return;
+        CGSize sz = self.bounds.size;
+        if (MIN(sz.width, sz.height) < 40) return;           // leave small inline sliders (lock screen, Now Playing) alone
+        CapsuleMasks(self, 0);
+        static NSMutableSet *logged;
+        if (!logged) logged = [NSMutableSet set];
+        if (![logged containsObject:name]) { [logged addObject:name]; Log(@"media volume: %@ %@ rounded", name, NSStringFromCGSize(sz)); WriteReport(); }
+        __weak UIView *weakSelf = self;
+        dispatch_async(dispatch_get_main_queue(), ^{ UIView *v = weakSelf; if (v && B(@"useRoundedCCModules")) CapsuleMasks(v, 0); });
+    });
+    MSHookMessageEx(c, sel, imp, slot);
+    Log(@"hooked -[%s layoutSubviews] (media volume)", clsName);
+}
+static void HookMediaVolume(void) {
+    for (NSString *cls in @[@"MRUContinuousSliderView", @"MediaControlsVolumeSlider", @"MediaControlsMasterVolumeSlider",
+                            @"MRUVolumeView", @"MRUVolumeBackgroundView", @"MediaControlsVolumeContainerView"])
+        HookMediaVolumeLayout(cls.UTF8String);
+    for (NSString *cls in @[@"MRUContinuousSliderView", @"MediaControlsVolumeSlider", @"MRUVolumeView"])
+        for (NSString *sel in @[@"setContinuousSliderCornerRadius:", @"setContinuousCornerRadius:", @"_setContinuousCornerRadius:", @"setCornerRadius:"])
+            ForceRadiusSetter(cls.UTF8String, sel);
+}
+
 // The expanded platter is drawn next to the module content (same size), not inside it: round those too.
 static void RoundModuleSiblings(UIView *content) {
     UIView *parent = content.superview;
@@ -1690,6 +1721,8 @@ static void new_btTapped(id self, SEL _cmd, id sender) { orig_btTapped(self, _cm
 static void TryHookCCModules(void) {
     static BOOL statusDone, labelDone, containerDone, wifiDone, btDone, sliderDone;
     if (!sliderDone && objc_getClass("CCUIContinuousSliderView")) { HookSliderRadiusSetters(); sliderDone = YES; }
+    static BOOL mediaDone;
+    if (!mediaDone && objc_getClass("MRUContinuousSliderView")) { HookMediaVolume(); mediaDone = YES; }
     static BOOL c18Done;
     if (!c18Done && objc_getClass("C18VolumeView")) { Hook("C18VolumeView", @selector(layoutSubviews), (IMP)new_c18Volume_layout, (IMP *)&orig_c18Volume_layout); c18Done = YES; }
     if (!statusDone && objc_getClass("CCUIStatusLabelViewController"))
@@ -1713,7 +1746,7 @@ static void TryHookCCModules(void) {
 }
 static void CCImageAdded(const struct mach_header *mh, intptr_t slide) {
     Dl_info info;
-    if (!dladdr(mh, &info) || !info.dli_fname || !strstr(info.dli_fname, "ControlCenter")) return;
+    if (!dladdr(mh, &info) || !info.dli_fname || (!strstr(info.dli_fname, "ControlCenter") && !strstr(info.dli_fname, "MediaControls"))) return;
     dispatch_async(dispatch_get_main_queue(), ^{ TryHookCCModules(); WriteReport(); });
 }
 
@@ -1792,7 +1825,7 @@ __attribute__((constructor)) static void Jynx17Init(void) {
         NSString *bid = NSBundle.mainBundle.bundleIdentifier;
         gIsSpringBoard = [bid isEqualToString:@"com.apple.springboard"];
         LoadPrefs();
-        Log(@"Jynx17 1.1.7 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
+        Log(@"Jynx17 1.1.8 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
         Log(@"hideVoicemailTab=%d hideThirdPartyCalls=%d", B(@"hideVoicemailTab"), B(@"hideThirdPartyCalls"));
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, PrefsChanged,
                                         CFSTR("com.local.jynx17/prefs.changed"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
