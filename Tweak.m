@@ -1968,6 +1968,220 @@ static void InitSafari(void) {
 }
 
 
+
+#pragma mark - Settings: group Tweaks, App Store apps and System apps into three pages
+
+// Specifiers moved out of the Settings main list, per category: 0 Tweaks, 1 Apps, 2 System Apps.
+static NSMutableArray *gCatSpecs[3];
+static NSString *const kJ17Cat = @"j17Category";
+
+static NSString *CatName(int c) {
+    NSString *keys[3] = { @"catNameTweaks", @"catNameApps", @"catNameSystem" };
+    NSString *defs[3] = { @"Tweaks", @"Apps", @"System Apps" };
+    return S(keys[c]) ?: defs[c];
+}
+
+static UIImage *CatIcon(int c) {
+    NSString *sym[3] = { @"wrench.and.screwdriver.fill", @"square.grid.2x2.fill", @"gearshape.2.fill" };
+    UIColor *bg[3] = { UIColor.systemOrangeColor, UIColor.systemBlueColor, UIColor.systemGrayColor };
+    CGFloat size = 29;
+    NSString *symbol = sym[c];
+    UIColor *color = bg[c];
+    UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(size, size)];
+    return [r imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        [color setFill];
+        [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, size, size) cornerRadius:6.5] fill];
+        UIImage *g = [[UIImage systemImageNamed:symbol withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:15 weight:UIImageSymbolWeightSemibold]]
+                      imageWithTintColor:UIColor.whiteColor renderingMode:UIImageRenderingModeAlwaysOriginal];
+        [g drawInRect:CGRectMake((size - g.size.width) / 2, (size - g.size.height) / 2, g.size.width, g.size.height)];
+    }];
+}
+
+static BOOL PathIsJailbreak(NSString *p) {
+    return [p isKindOfClass:NSString.class] && ([p containsString:@"/.jbroot-"] || [p hasPrefix:@"/var/jb/"] || [p containsString:@"/PreferenceLoader/"]);
+}
+
+static BOOL SpecIsTweak(id spec) {
+    NSDictionary *pr = [spec respondsToSelector:@selector(properties)] ? [spec performSelector:@selector(properties)] : nil;
+    if (pr[@"pl_bundle"] || pr[@"pl_filter"] || pr[@"pl_alt_plist_name"]) return YES;
+    for (NSString *k in @[@"bundlePath", @"lazy-bundle", @"icon", @"iconPath"]) if (PathIsJailbreak(pr[k])) return YES;
+    for (id v in pr.allValues) if ([v isKindOfClass:NSBundle.class] && PathIsJailbreak([v bundlePath])) return YES;
+    Class dc = nil;
+    @try { dc = [spec valueForKey:@"detailControllerClass"]; } @catch (NSException *e) {}
+    if (dc && PathIsJailbreak([NSBundle bundleForClass:dc].bundlePath)) return YES;
+    return NO;
+}
+
+// 1 = App Store (user) app, 2 = system app, 0 = not an app
+static int SpecAppKind(id spec) {
+    NSDictionary *pr = [spec respondsToSelector:@selector(properties)] ? [spec performSelector:@selector(properties)] : nil;
+    NSMutableArray *ids = [NSMutableArray array];
+    for (NSString *k in @[@"appIDForLazyIcon", @"bundleID", @"BundleID", @"applicationBundleIdentifier"])
+        if ([pr[k] isKindOfClass:NSString.class]) [ids addObject:pr[k]];
+    NSString *ident = [spec respondsToSelector:@selector(identifier)] ? [spec performSelector:@selector(identifier)] : nil;
+    if ([ident isKindOfClass:NSString.class] && [ident containsString:@"."]) [ids addObject:ident];
+    Class LSP = objc_getClass("LSApplicationProxy");
+    for (NSString *bid in ids) {
+        id proxy = ((id (*)(id, SEL, id))objc_msgSend)(LSP, @selector(applicationProxyForIdentifier:), bid);
+        NSURL *url = [proxy respondsToSelector:@selector(bundleURL)] ? [proxy performSelector:@selector(bundleURL)] : nil;
+        if (!url.path.length) continue;
+        BOOL userPath = [url.path containsString:@"/containers/Bundle/Application/"];
+        return (userPath && ![bid hasPrefix:@"com.apple."]) ? 1 : 2;
+    }
+    return 0;
+}
+
+static BOOL SpecIsOurs(id spec) {
+    if (![spec respondsToSelector:@selector(propertyForKey:)]) return NO;
+    return [[spec performSelector:@selector(propertyForKey:) withObject:kJ17Cat] boolValue];
+}
+
+static BOOL SpecIsGroup(id spec) {
+    @try { return [[spec valueForKey:@"cellType"] integerValue] == 0; } @catch (NSException *e) { return NO; }
+}
+
+static void OrganizeSettings(id ctrl) {
+    if (!B(@"groupSettingsApps")) return;
+    NSArray *cur = [ctrl valueForKey:@"_specifiers"];
+    if (![cur isKindOfClass:NSArray.class] || !cur.count) return;
+    @try {
+        for (int c = 0; c < 3; c++) if (!gCatSpecs[c]) gCatSpecs[c] = [NSMutableArray array];
+        // classify every non-group specifier; system-app groups also take their unknown neighbours
+        NSMutableArray *kept = [NSMutableArray array];
+        NSMutableArray *group = [NSMutableArray array]; // current group: header + items
+        __block BOOL moved = NO;
+        void (^flush)(void) = ^{
+            if (!group.count) return;
+            id header = SpecIsGroup(group.firstObject) ? group.firstObject : nil;
+            NSArray *items = header ? [group subarrayWithRange:NSMakeRange(1, group.count - 1)] : [group copy];
+            int systemCount = 0;
+            NSMutableArray *kinds = [NSMutableArray array];
+            for (id sp in items) {
+                int k = SpecIsOurs(sp) ? -1 : SpecIsTweak(sp) ? 10 : SpecAppKind(sp);
+                if (k == 2) systemCount++;
+                [kinds addObject:@(k)];
+            }
+            NSMutableArray *stay = [NSMutableArray array];
+            for (NSUInteger i = 0; i < items.count; i++) {
+                int k = [kinds[i] intValue];
+                int cat = k == 10 ? 0 : k == 1 ? 1 : k == 2 ? 2 : (k == 0 && systemCount >= 2) ? 2 : -1;
+                if (k == -1) continue; // our own links: rebuilt below
+                if (cat < 0) { [stay addObject:items[i]]; continue; }
+                if (![gCatSpecs[cat] containsObject:items[i]]) [gCatSpecs[cat] addObject:items[i]];
+                moved = YES;
+            }
+            if (stay.count) { if (header) [kept addObject:header]; [kept addObjectsFromArray:stay]; }
+            else if (header && !items.count) [kept addObject:header]; // empty group from Apple: leave it
+            [group removeAllObjects];
+        };
+        for (id sp in cur) {
+            if (SpecIsGroup(sp)) flush();
+            if (!SpecIsOurs(sp)) [group addObject:sp];
+        }
+        flush();
+        BOOL hasLinks = NO;
+        for (id sp in cur) if (SpecIsOurs(sp)) { hasLinks = YES; break; }
+        BOOL anyStored = gCatSpecs[0].count || gCatSpecs[1].count || gCatSpecs[2].count;
+        if (!moved && (hasLinks || !anyStored)) return;
+        // our three links go right after the first group (the Apple Account / search area)
+        Class PSS = objc_getClass("PSSpecifier");
+        Class catCtrl = objc_getClass("J17CategoryListController");
+        NSMutableArray *links = [NSMutableArray array];
+        id hdr = ((id (*)(id, SEL))objc_msgSend)(PSS, @selector(emptyGroupSpecifier));
+        [hdr performSelector:@selector(setProperty:forKey:) withObject:@YES withObject:kJ17Cat];
+        [links addObject:hdr];
+        for (int c = 0; c < 3; c++) {
+            if (!gCatSpecs[c].count) continue;
+            id link = ((id (*)(id, SEL, id, id, SEL, SEL, Class, NSInteger, Class))objc_msgSend)(PSS,
+                @selector(preferenceSpecifierNamed:target:set:get:detail:cell:edit:), CatName(c), nil, NULL, NULL, catCtrl, 2, Nil);
+            [link performSelector:@selector(setProperty:forKey:) withObject:@(c + 1) withObject:kJ17Cat];
+            [link performSelector:@selector(setProperty:forKey:) withObject:CatIcon(c) withObject:@"iconImage"];
+            [link performSelector:@selector(setIdentifier:) withObject:[NSString stringWithFormat:@"J17_CAT_%d", c]];
+            [links addObject:link];
+        }
+        NSUInteger at = 0;
+        for (NSUInteger i = 1; i < kept.count; i++) if (SpecIsGroup(kept[i])) { at = i; break; }
+        if (links.count > 1) [kept insertObjects:links atIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(at, links.count)]];
+        if ([ctrl respondsToSelector:@selector(setSpecifiers:)]) [ctrl performSelector:@selector(setSpecifiers:) withObject:kept];
+        else { [ctrl setValue:kept forKey:@"_specifiers"]; }
+        UITableView *tv = [ctrl respondsToSelector:@selector(table)] ? [ctrl performSelector:@selector(table)] : nil;
+        [tv reloadData];
+    } @catch (NSException *e) { Log(@"OrganizeSettings: %@", e); }
+}
+
+static void ScheduleOrganize(id ctrl) {
+    if (!B(@"groupSettingsApps")) return;
+    __weak id w = ctrl;
+    dispatch_async(dispatch_get_main_queue(), ^{ OrganizeSettings(w); });
+}
+
+static id (*orig_Prefs_specifiers)(id, SEL);
+static id new_Prefs_specifiers(id self, SEL _cmd) {
+    BOOL fresh = [self valueForKey:@"_specifiers"] == nil;
+    id r = orig_Prefs_specifiers(self, _cmd);
+    if (fresh && B(@"groupSettingsApps")) {
+        for (int c = 0; c < 3; c++) [gCatSpecs[c] removeAllObjects];
+        ScheduleOrganize(self);
+    }
+    return r;
+}
+static void (*orig_Prefs_insertC1)(id, SEL, id, id, BOOL);
+static void new_Prefs_insertC1(id self, SEL _cmd, id specs, id after, BOOL anim) { orig_Prefs_insertC1(self, _cmd, specs, after, anim); ScheduleOrganize(self); }
+static void (*orig_Prefs_insertC2)(id, SEL, id, NSInteger, BOOL);
+static void new_Prefs_insertC2(id self, SEL _cmd, id specs, NSInteger idx, BOOL anim) { orig_Prefs_insertC2(self, _cmd, specs, idx, anim); ScheduleOrganize(self); }
+static void (*orig_Prefs_addSpecs)(id, SEL, id, BOOL);
+static void new_Prefs_addSpecs(id self, SEL _cmd, id specs, BOOL anim) { orig_Prefs_addSpecs(self, _cmd, specs, anim); ScheduleOrganize(self); }
+static void (*orig_Prefs_viewWillAppear)(id, SEL, BOOL);
+static void new_Prefs_viewWillAppear(id self, SEL _cmd, BOOL a) { orig_Prefs_viewWillAppear(self, _cmd, a); ScheduleOrganize(self); }
+
+// The page that shows one category.
+static IMP sCatSuperViewDidLoad;
+static id J17Cat_specifiers(id self, SEL _cmd) {
+    id specs = [self valueForKey:@"_specifiers"];
+    if (specs) return specs;
+    id me = [self respondsToSelector:@selector(specifier)] ? [self performSelector:@selector(specifier)] : nil;
+    int c = [[me performSelector:@selector(propertyForKey:) withObject:kJ17Cat] intValue] - 1;
+    NSMutableArray *out = [NSMutableArray array];
+    [out addObject:((id (*)(id, SEL))objc_msgSend)(objc_getClass("PSSpecifier"), @selector(emptyGroupSpecifier))];
+    if (c >= 0 && c < 3) {
+        NSArray *items = [gCatSpecs[c] sortedArrayUsingComparator:^NSComparisonResult(id a, id b) {
+            return [[a performSelector:@selector(name)] localizedCaseInsensitiveCompare:[b performSelector:@selector(name)] ?: @""];
+        }];
+        if (c == 2) items = [gCatSpecs[c] copy]; // system apps keep Apple's order
+        [out addObjectsFromArray:items];
+    }
+    [self setValue:out forKey:@"_specifiers"];
+    return out;
+}
+static void J17Cat_viewDidLoad(UIViewController *self, SEL _cmd) {
+    if (sCatSuperViewDidLoad) ((void (*)(id, SEL))sCatSuperViewDidLoad)(self, _cmd);
+    id me = [self respondsToSelector:@selector(specifier)] ? [self performSelector:@selector(specifier)] : nil;
+    if ([me respondsToSelector:@selector(name)]) self.title = [me performSelector:@selector(name)];
+}
+
+static void InitSettingsGroups(void) {
+    if (!B(@"groupSettingsApps")) return;
+    Class base = objc_getClass("PSListController");
+    if (base && !objc_getClass("J17CategoryListController")) {
+        sCatSuperViewDidLoad = class_getMethodImplementation(base, @selector(viewDidLoad));
+        Class c = objc_allocateClassPair(base, "J17CategoryListController", 0);
+        class_addMethod(c, @selector(specifiers), (IMP)J17Cat_specifiers, "@@:");
+        class_addMethod(c, @selector(viewDidLoad), (IMP)J17Cat_viewDidLoad, "v@:");
+        objc_registerClassPair(c);
+    }
+    const char *root = objc_getClass("PSUIPrefsListController") ? "PSUIPrefsListController" : "PrefsListController";
+    Hook(root, @selector(specifiers), (IMP)new_Prefs_specifiers, (IMP *)&orig_Prefs_specifiers);
+    Hook(root, @selector(viewWillAppear:), (IMP)new_Prefs_viewWillAppear, (IMP *)&orig_Prefs_viewWillAppear);
+    Class rc = objc_getClass(root);
+    // insert methods live on PSListController; hook them only for the root class
+    SEL s1 = @selector(insertContiguousSpecifiers:afterSpecifier:animated:);
+    SEL s2 = @selector(insertContiguousSpecifiers:atIndex:animated:);
+    SEL s3 = @selector(addSpecifiersFromArray:animated:);
+    if (rc && class_getInstanceMethod(rc, s1)) MSHookMessageEx(rc, s1, (IMP)new_Prefs_insertC1, (IMP *)&orig_Prefs_insertC1);
+    if (rc && class_getInstanceMethod(rc, s2)) MSHookMessageEx(rc, s2, (IMP)new_Prefs_insertC2, (IMP *)&orig_Prefs_insertC2);
+    if (rc && class_getInstanceMethod(rc, s3)) MSHookMessageEx(rc, s3, (IMP)new_Prefs_addSpecs, (IMP *)&orig_Prefs_addSpecs);
+}
+
 #pragma mark - Miscellaneous: WhatsApp tabs and floating buttons
 
 // WhatsApp prefixes its texts with invisible direction marks (U+200E etc.): strip them before comparing.
@@ -2190,7 +2404,7 @@ __attribute__((constructor)) static void Jynx17Init(void) {
         NSString *bid = NSBundle.mainBundle.bundleIdentifier;
         gIsSpringBoard = [bid isEqualToString:@"com.apple.springboard"];
         LoadPrefs();
-        Log(@"Jynx17 1.6.1 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
+        Log(@"Jynx17 1.6.2 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
         Log(@"hideVoicemailTab=%d hideThirdPartyCalls=%d", B(@"hideVoicemailTab"), B(@"hideThirdPartyCalls"));
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, PrefsChanged,
                                         CFSTR("com.local.jynx17/prefs.changed"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
@@ -2226,6 +2440,7 @@ __attribute__((constructor)) static void Jynx17Init(void) {
             InitCallConfirm();
             if ([bid isEqualToString:@"com.apple.AppStore"]) InitAppStore();
             if ([bid isEqualToString:@"com.apple.mobilesafari"]) InitSafari();
+            if ([bid isEqualToString:@"com.apple.Preferences"]) InitSettingsGroups();
             InitWhatsApp();
             if (![bid isEqualToString:@"com.apple.mobilephone"]) return; // other apps: keyboard, calls, App Store, Safari
         }

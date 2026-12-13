@@ -102,6 +102,16 @@
 		</dict>
 		<dict>
 			<key>cell</key>
+			<string>PSLinkCell</string>
+			<key>detail</key>
+			<string>J17SubListController</string>
+			<key>label</key>
+			<string>Settings</string>
+			<key>plistName</key>
+			<string>Settings</string>
+		</dict>
+		<dict>
+			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
 			<string>Each backup is saved with the date and time it was taken in /var/mobile/Documents/Jynx17. Restore lists your saved backups (swipe left to delete one) and can also open a backup file from any location.</string>
