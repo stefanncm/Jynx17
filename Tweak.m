@@ -1470,7 +1470,14 @@ static CGFloat ModuleRadius(CGSize sz) {
     if (mn <= 110 || IsNarrow(sz)) return mn / 2;       // 1x1 circle, 1x2 / 2x1 capsule, expanded slider capsule
     return kLargeModuleRadius;                          // 2x2 tiles and expanded modules: rounded rectangle
 }
+// Control Center animates corners while a module expands and can leave that animation attached,
+// so the screen keeps the animation's last value. Drop leftover corner animations.
+static void DropCornerAnimations(CALayer *layer) {
+    for (NSString *key in [layer.animationKeys copy])
+        if ([key.lowercaseString containsString:@"corner"]) [layer removeAnimationForKey:key];
+}
 static void ApplyRadius(UIView *v, CGFloat r) {
+    DropCornerAnimations(v.layer);
     if (v.layer.cornerRadius != r) v.layer.cornerRadius = r;
     if (v.layer.cornerCurve != kCACornerCurveCircular) v.layer.cornerCurve = kCACornerCurveCircular;
     for (NSString *k in @[@"setContinuousSliderCornerRadius:", @"setContinuousCornerRadius:", @"_setContinuousCornerRadius:", @"setGlyphCornerRadius:"]) {
@@ -1785,7 +1792,7 @@ __attribute__((constructor)) static void Jynx17Init(void) {
         NSString *bid = NSBundle.mainBundle.bundleIdentifier;
         gIsSpringBoard = [bid isEqualToString:@"com.apple.springboard"];
         LoadPrefs();
-        Log(@"Jynx17 1.1.6 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
+        Log(@"Jynx17 1.1.7 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
         Log(@"hideVoicemailTab=%d hideThirdPartyCalls=%d", B(@"hideVoicemailTab"), B(@"hideThirdPartyCalls"));
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, PrefsChanged,
                                         CFSTR("com.local.jynx17/prefs.changed"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
