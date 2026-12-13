@@ -1,11 +1,16 @@
-Package: com.local.orbit17
+Package: com.stefanncm.orbit17
 Name: Orbit17
-Version: 1.7.0
+Version: 1.7.1
 Architecture: iphoneos-arm64e
-Description: iOS 17 replacements for Lynx 2 Lock Screen, Phone, SpringBoard, App Switcher and Control Center options, with its own settings page.
+Description: All-in-one tweak for iOS 17: Lock Screen, Phone, SpringBoard, App Switcher, Control Center, WhatsApp, Settings grouping and more, with backup and restore.
 Maintainer: stefanncm
 Author: stefanncm
 Section: Tweaks
-Depends: mobilesubstrate, preferenceloader
-Conflicts: com.local.jynx17
-Replaces: com.local.jynx17
+Depends: mobilesubstrate, preferenceloader, firmware (>= 17.0)
+Conflicts: com.local.jynx17, com.local.orbit17
+Replaces: com.local.jynx17, com.local.orbit17
+Provides: com.local.orbit17
+Icon: https://stefanncm.github.io/Orbit17/icon.png
+Depiction: https://stefanncm.github.io/Orbit17/depictions/orbit17.html
+SileoDepiction: https://stefanncm.github.io/Orbit17/depictions/orbit17.json
+Homepage: https://github.com/stefanncm/Orbit17

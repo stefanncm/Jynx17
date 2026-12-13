@@ -1,0 +1,21 @@
+{
+  "minVersion": "0.1",
+  "class": "DepictionTabView",
+  "headerImage": "https://stefanncm.github.io/Orbit17/CydiaIcon.png",
+  "tintColor": "#5b3df0",
+  "tabs": [
+    {
+      "tabname": "Details",
+      "class": "DepictionStackView",
+      "views": [
+        {"class": "DepictionHeaderView", "title": "Orbit17"},
+        {"class": "DepictionMarkdownView", "markdown": "Free all-in-one tweak for **iOS 17 – 17.3.1** on **RootHide Dopamine**.\n\n- **SpringBoard**: lock gesture, folder app menu, auto close folders, folder as icon, hide home bar, dock styles, screenshot sound, flashlight timeout, dictation key\n- **Control Center**: rounded modules, hide hints, Wi-Fi and Bluetooth really off, disable completely\n- **App Switcher**: Clear All button with styles, positions and exclusions\n- **Lock Screen**: hide elements, custom unlock text, disable widgets swipe and more\n- **Phone**: call confirmation with countdown, exact call times, keypad styles, hide tabs\n- **App Store, Safari, Camera, WhatsApp**: Updates button, new tab button, silent shutter, hide WhatsApp tabs and AI buttons\n- **Settings**: group tweaks, apps and system apps into custom-named pages\n- **Backup & Restore**, reset to defaults and userspace reboot"},
+        {"class": "DepictionSeparatorView"},
+        {"class": "DepictionTableTextView", "title": "Version", "text": "@VERSION@"},
+        {"class": "DepictionTableTextView", "title": "Compatibility", "text": "iOS 17.0 – 17.3.1 (RootHide)"},
+        {"class": "DepictionTableTextView", "title": "Price", "text": "Free"},
+        {"class": "DepictionTableButtonView", "title": "Source Code", "action": "https://github.com/stefanncm/Orbit17"}
+      ]
+    }
+  ]
+}

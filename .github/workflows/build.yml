@@ -46,6 +46,47 @@ jobs:
         with:
           tag_name: latest
           name: Orbit17 (latest build)
-          body: Roothide build for iOS 17. Install with Sileo or Filza, keep Lynx 2 installed, then respring.
+          body: "Orbit17 for iOS 17 - 17.3.1 (RootHide). Easiest: add the Sileo source https://stefanncm.github.io/Orbit17/ - or install this deb with Sileo or Filza, then do a userspace reboot."
           files: packages/*.deb
           make_latest: true
+
+  repo:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: Orbit17-roothide
+          path: newdeb
+
+      - name: Get the current Sileo repo (gh-pages branch)
+        run: |
+          git fetch origin gh-pages --depth 1 && git worktree add site origin/gh-pages || { git worktree add --detach site && cd site && git checkout --orphan gh-pages && git rm -rf . -q || true; }
+
+      - name: Build the Sileo repo
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq dpkg-dev apt-utils xz-utils bzip2 zstd >/dev/null
+          VER=$(grep '^Version:' control | awk '{print $2}')
+          mkdir -p site/debs site/depictions
+          cp newdeb/*.deb site/debs/
+          # keep the 5 newest versions
+          ls -1t site/debs/*.deb | tail -n +6 | xargs -r rm -f
+          cp repo/CydiaIcon.png repo/icon.png repo/index.html site/
+          sed "s/@VERSION@/$VER/" repo/orbit17.json > site/depictions/orbit17.json
+          sed "s/@VERSION@/$VER/" repo/orbit17.html > site/depictions/orbit17.html
+          touch site/.nojekyll
+          cd site
+          dpkg-scanpackages -m debs /dev/null > Packages
+          gzip -9kf Packages; bzip2 -9kf Packages; xz -9kf Packages; zstd -19 -qf Packages -o Packages.zst
+          apt-ftparchive -c ../repo/repo.conf release . > Release
+
+      - name: Publish
+        run: |
+          cd site
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add -A
+          git commit -qm "Repo: Orbit17 $(grep '^Version:' ../control | awk '{print $2}')" || exit 0
+          git push -q origin HEAD:gh-pages
