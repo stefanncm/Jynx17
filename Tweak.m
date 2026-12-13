@@ -1657,7 +1657,7 @@ static BOOL ConfirmCallTimed(NSString *title, NSString *target, NSInteger timeou
     }
     return YES;
 }
-static BOOL ConfirmCall(NSString *title, NSString *target, void (^go)(void)) { return ConfirmCallTimed(title, target, 0, go); }
+static BOOL ConfirmCall(NSString *title, NSString *target, void (^go)(void)) { return ConfirmCallTimed(title, target, 3, go); } // 3 s countdown for every call type
 
 // What kind of call a TUDialRequest is: 0 none/unknown, 1 phone, 2 FaceTime
 static NSInteger DialKind(id req, BOOL *video, NSString **target) {
@@ -1801,7 +1801,7 @@ __attribute__((constructor)) static void Jynx17Init(void) {
         NSString *bid = NSBundle.mainBundle.bundleIdentifier;
         gIsSpringBoard = [bid isEqualToString:@"com.apple.springboard"];
         LoadPrefs();
-        Log(@"Jynx17 1.3.2 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
+        Log(@"Jynx17 1.3.3 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
         Log(@"hideVoicemailTab=%d hideThirdPartyCalls=%d", B(@"hideVoicemailTab"), B(@"hideThirdPartyCalls"));
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, PrefsChanged,
                                         CFSTR("com.local.jynx17/prefs.changed"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
