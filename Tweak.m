@@ -1931,6 +1931,117 @@ static void InitSafari(void) {
     Hook("UIToolbar", @selector(setItems:animated:), (IMP)new_toolbarSetItems, (IMP *)&orig_toolbarSetItems);
 }
 
+
+#pragma mark - Miscellaneous: WhatsApp tabs and floating buttons
+
+static BOOL WATabMatches(UIViewController *vc, NSArray<NSString *> *titles, NSString *classHint) {
+    NSString *t = vc.tabBarItem.title ?: vc.title;
+    UIViewController *top = [vc isKindOfClass:UINavigationController.class] ? ((UINavigationController *)vc).viewControllers.firstObject : nil;
+    NSString *cls = [NSString stringWithFormat:@"%@ %@", NSStringFromClass(vc.class), top ? NSStringFromClass(top.class) : @""];
+    for (NSString *x in titles) if ([t caseInsensitiveCompare:x] == NSOrderedSame) return YES;
+    return classHint && [cls rangeOfString:classHint options:NSCaseInsensitiveSearch].location != NSNotFound;
+}
+static NSArray *WAFilterTabs(NSArray *vcs) {
+    NSMutableArray *keep = [NSMutableArray array];
+    for (UIViewController *vc in vcs) {
+        if (B(@"hideWAUpdatesTab") && WATabMatches(vc, @[@"Updates", @"Status"], @"Status")) continue;
+        if (B(@"hideWACommunitiesTab") && WATabMatches(vc, @[@"Communities"], @"Communit")) continue;
+        [keep addObject:vc];
+    }
+    return keep.count ? keep : vcs;   // never leave WhatsApp without tabs
+}
+static void (*orig_waSetVCs)(UITabBarController *, SEL, NSArray *, BOOL);
+static void new_waSetVCs(UITabBarController *self, SEL _cmd, NSArray *vcs, BOOL animated) {
+    orig_waSetVCs(self, _cmd, WAFilterTabs(vcs), animated);
+}
+static void (*orig_waSetVCs1)(UITabBarController *, SEL, NSArray *);
+static void new_waSetVCs1(UITabBarController *self, SEL _cmd, NSArray *vcs) {
+    orig_waSetVCs1(self, _cmd, WAFilterTabs(vcs));
+}
+
+// Floating buttons on the chat list, matched by accessibility name or class name
+static NSString *WAViewDescription(UIView *v) {
+    NSString *label = v.accessibilityLabel ?: @"";
+    NSString *ident = v.accessibilityIdentifier ?: @"";
+    return [NSString stringWithFormat:@"%@ %@ %@", NSStringFromClass(v.class), label, ident];
+}
+static BOOL WAIsMetaAI(NSString *d) {
+    return [d rangeOfString:@"Meta AI" options:NSCaseInsensitiveSearch].location != NSNotFound
+        || [d rangeOfString:@"MetaAI" options:NSCaseInsensitiveSearch].location != NSNotFound;
+}
+static BOOL WAIsAICharacter(NSString *d) {
+    if (WAIsMetaAI(d)) return NO;
+    for (NSString *k in @[@"AI Studio", @"AIStudio", @"Character", @"Imagine", @"Persona", @"Bot"])
+        if ([d rangeOfString:k options:NSCaseInsensitiveSearch].location != NSNotFound) return YES;
+    return NO;
+}
+static BOOL WAShouldHide(UIView *v) {
+    CGSize sz = v.bounds.size;
+    if (sz.width < 30 || sz.height < 30 || sz.width > 120 || sz.height > 120) return NO;   // floating-button sized only
+    NSString *d = WAViewDescription(v);
+    return (B(@"hideWAMetaAI") && WAIsMetaAI(d)) || (B(@"hideWAAIButton") && WAIsAICharacter(d));
+}
+static void WAHide(UIView *v) {
+    if (!v.hidden) v.hidden = YES;
+    if (v.alpha != 0) v.alpha = 0;
+    if (v.userInteractionEnabled) v.userInteractionEnabled = NO;
+}
+static void (*orig_waView_didMove)(UIView *, SEL);
+static void new_waView_didMove(UIView *self, SEL _cmd) {
+    orig_waView_didMove(self, _cmd);
+    if (self.window && WAShouldHide(self)) WAHide(self);
+}
+static void (*orig_waView_layout)(UIView *, SEL);
+static void new_waView_layout(UIView *self, SEL _cmd) {
+    orig_waView_layout(self, _cmd);
+    if (self.window && WAShouldHide(self)) WAHide(self);
+}
+
+// "Find WhatsApp Buttons": list button-sized views on the right side of the screen
+static void WACollect(UIView *v, NSMutableArray *out, CGFloat W) {
+    for (UIView *sv in v.subviews) {
+        if (sv.hidden || sv.alpha < 0.05) continue;
+        CGRect r = [sv convertRect:sv.bounds toView:nil];
+        CGSize sz = r.size;
+        if (sz.width >= 30 && sz.height >= 30 && sz.width <= 120 && sz.height <= 120 && r.origin.x > W * 0.55)
+            [out addObject:[NSString stringWithFormat:@"%@ %@ | %@ | %@", NSStringFromClass(sv.class), NSStringFromCGRect(r),
+                            sv.accessibilityLabel ?: @"-", sv.accessibilityIdentifier ?: @"-"]];
+        if (out.count < 60) WACollect(sv, out, W);
+    }
+}
+static void WAShowButtonList(void) {
+    UIViewController *top = TopViewController();
+    UIWindow *win = top.view.window;
+    if (!win) return;
+    NSMutableArray *rows = [NSMutableArray array];
+    WACollect(win, rows, win.bounds.size.width);
+    UIViewController *root = win.rootViewController;
+    NSMutableArray *tabs = [NSMutableArray array];
+    if ([root isKindOfClass:UITabBarController.class])
+        for (UIViewController *vc in ((UITabBarController *)root).viewControllers)
+            [tabs addObject:[NSString stringWithFormat:@"%@ (%@)", vc.tabBarItem.title ?: @"-", NSStringFromClass(vc.class)]];
+    NSString *msg = [NSString stringWithFormat:@"root %@\ntabs: %@\n\n%@", NSStringFromClass(root.class),
+                     [tabs componentsJoinedByString:@", "], [rows componentsJoinedByString:@"\n"]];
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Jynx17: WhatsApp buttons" message:msg preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"Copy" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) { UIPasteboard.generalPasteboard.string = msg; }]];
+    [a addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
+    [top presentViewController:a animated:YES completion:nil];
+}
+
+static void InitWhatsApp(void) {
+    if (!IsWhatsApp()) return;
+    if (B(@"hideWAUpdatesTab") || B(@"hideWACommunitiesTab")) {
+        Hook("UITabBarController", @selector(setViewControllers:animated:), (IMP)new_waSetVCs, (IMP *)&orig_waSetVCs);
+        Hook("UITabBarController", @selector(setViewControllers:), (IMP)new_waSetVCs1, (IMP *)&orig_waSetVCs1);
+    }
+    if (B(@"hideWAMetaAI") || B(@"hideWAAIButton")) {
+        Hook("UIView", @selector(didMoveToWindow), (IMP)new_waView_didMove, (IMP *)&orig_waView_didMove);
+        Hook("UIControl", @selector(layoutSubviews), (IMP)new_waView_layout, (IMP *)&orig_waView_layout);
+    }
+    if (B(@"findWAButtons"))
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ WAShowButtonList(); });
+}
+
 #pragma mark - Init
 
 #define CRASH_FILE @"/var/mobile/Library/Preferences/com.local.jynx17.crashcount.txt"
@@ -1973,7 +2084,7 @@ __attribute__((constructor)) static void Jynx17Init(void) {
         NSString *bid = NSBundle.mainBundle.bundleIdentifier;
         gIsSpringBoard = [bid isEqualToString:@"com.apple.springboard"];
         LoadPrefs();
-        Log(@"Jynx17 1.4.1 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
+        Log(@"Jynx17 1.5.0 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
         Log(@"hideVoicemailTab=%d hideThirdPartyCalls=%d", B(@"hideVoicemailTab"), B(@"hideThirdPartyCalls"));
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, PrefsChanged,
                                         CFSTR("com.local.jynx17/prefs.changed"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
@@ -2008,6 +2119,7 @@ __attribute__((constructor)) static void Jynx17Init(void) {
             InitCallConfirm();
             if ([bid isEqualToString:@"com.apple.AppStore"]) InitAppStore();
             if ([bid isEqualToString:@"com.apple.mobilesafari"]) InitSafari();
+            InitWhatsApp();
             if (![bid isEqualToString:@"com.apple.mobilephone"]) return; // other apps: keyboard, calls, App Store, Safari
         }
         WriteReport();
