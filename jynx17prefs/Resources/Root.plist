@@ -153,6 +153,14 @@ For iOS 17-17.3.1 · RootHide Dopamine</string>
 			<key>label</key>
 			<string>Respring</string>
 		</dict>
+		<dict>
+			<key>action</key>
+			<string>userspaceReboot</string>
+			<key>cell</key>
+			<string>PSButtonCell</string>
+			<key>label</key>
+			<string>Userspace Reboot</string>
+		</dict>
 	</array>
 	<key>title</key>
 	<string>Jynx17</string>

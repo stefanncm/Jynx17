@@ -436,6 +436,14 @@ static void J17_resetPrefs(UIViewController *self, SEL _cmd) {
     [self presentViewController:a animated:YES completion:nil];
 }
 
+static void J17_userspaceReboot(UIViewController *self, SEL _cmd) {
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Userspace Reboot"
+        message:@"Do a userspace reboot now? All apps will close and the jailbreak stays active." preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Reboot" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x) { J17UserspaceReboot(self); }]];
+    [self presentViewController:a animated:YES completion:nil];
+}
+
 static void J17_viewDidLoad(UIViewController *self, SEL _cmd) {
     if (sSuperViewDidLoad) ((void (*)(id, SEL))sSuperViewDidLoad)(self, _cmd);
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Respring"
@@ -461,6 +469,7 @@ static void J17MakeClass(const char *name, Class base) {
     class_addMethod(c, NSSelectorFromString(@"backupPrefs"), (IMP)J17_backupPrefs, "v@:");
     class_addMethod(c, NSSelectorFromString(@"restorePrefs"), (IMP)J17_restorePrefs, "v@:");
     class_addMethod(c, NSSelectorFromString(@"resetPrefs"), (IMP)J17_resetPrefs, "v@:");
+    class_addMethod(c, NSSelectorFromString(@"userspaceReboot"), (IMP)J17_userspaceReboot, "v@:");
     if (sSuperCellForRow) class_addMethod(c, @selector(tableView:cellForRowAtIndexPath:), (IMP)J17_cellForRow, "@@:@@");
     objc_registerClassPair(c);
 }
