@@ -1018,6 +1018,35 @@ static void HookShutterSound(void) {
     if (alertOpts) MSHookFunction(alertOpts, (void *)new_PlayAlertWithOptions, (void **)&orig_PlayAlertWithOptions);
 }
 
+// Third-party camera (WhatsApp etc.): AVCapturePhotoOutput tells the capture service which shutter sound to play
+// through a private "shutterSound" value on the settings objects. Force it to 0 (no sound) while the switch is on.
+static unsigned int (*orig_shutterSoundA)(id, SEL);
+static unsigned int (*orig_shutterSoundB)(id, SEL);
+static unsigned int new_shutterSoundA(id self, SEL _cmd) { return B(@"disableCameraShutter") ? 0 : orig_shutterSoundA(self, _cmd); }
+static unsigned int new_shutterSoundB(id self, SEL _cmd) { return B(@"disableCameraShutter") ? 0 : orig_shutterSoundB(self, _cmd); }
+static void HookShutterSettings(void) {
+    static BOOL a, b;
+    if (!a && objc_getClass("FigCaptureStillImageSettings") && class_getInstanceMethod(objc_getClass("FigCaptureStillImageSettings"), @selector(shutterSound)))
+        a = Hook("FigCaptureStillImageSettings", @selector(shutterSound), (IMP)new_shutterSoundA, (IMP *)&orig_shutterSoundA);
+    if (!b && objc_getClass("AVCapturePhotoSettings") && class_getInstanceMethod(objc_getClass("AVCapturePhotoSettings"), @selector(shutterSound)))
+        b = Hook("AVCapturePhotoSettings", @selector(shutterSound), (IMP)new_shutterSoundB, (IMP *)&orig_shutterSoundB);
+}
+static void (*orig_capturePhoto)(id, SEL, id, id);
+static void new_capturePhoto(id self, SEL _cmd, id settings, id delegate) {
+    if (B(@"disableCameraShutter")) {
+        HookShutterSettings(); // CMCapture classes may load late
+        SEL set = NSSelectorFromString(@"setShutterSound:");
+        if ([settings respondsToSelector:set]) ((void (*)(id, SEL, unsigned int))objc_msgSend)(settings, set, 0);
+    }
+    orig_capturePhoto(self, _cmd, settings, delegate);
+}
+static void InitThirdPartyShutter(void) {
+    gSoundCamera = YES;
+    HookShutterSound();
+    HookShutterSettings();
+    Hook("AVCapturePhotoOutput", @selector(capturePhotoWithSettings:delegate:), (IMP)new_capturePhoto, (IMP *)&orig_capturePhoto);
+}
+
 // --- Flashlight timeout ---
 static NSUInteger gFlashGeneration;
 static void ScheduleFlashlightOff(id controller) {
@@ -2154,7 +2183,7 @@ __attribute__((constructor)) static void Jynx17Init(void) {
         NSString *bid = NSBundle.mainBundle.bundleIdentifier;
         gIsSpringBoard = [bid isEqualToString:@"com.apple.springboard"];
         LoadPrefs();
-        Log(@"Jynx17 1.5.2 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
+        Log(@"Jynx17 1.5.3 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
         Log(@"hideVoicemailTab=%d hideThirdPartyCalls=%d", B(@"hideVoicemailTab"), B(@"hideThirdPartyCalls"));
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, PrefsChanged,
                                         CFSTR("com.local.jynx17/prefs.changed"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
@@ -2182,6 +2211,7 @@ __attribute__((constructor)) static void Jynx17Init(void) {
         else {
             if ([bid isEqualToString:@"com.apple.mobilephone"]) InitPhone();
             if ([bid isEqualToString:@"com.apple.camera"] && B(@"disableCameraShutter")) { gSoundCamera = YES; HookShutterSound(); }
+            else if (B(@"disableCameraShutter") && ![bid isEqualToString:@"com.apple.ScreenshotServicesService"]) InitThirdPartyShutter();
             if ([bid isEqualToString:@"com.apple.ScreenshotServicesService"]) gSoundScreenshot = YES;
             if ([bid isEqualToString:@"com.apple.ScreenshotServicesService"])
             { HookAnywhere(@selector(playScreenshotSound), @[@"Screenshot"], (IMP)new_playScreenshotSound, (IMP *)&orig_playScreenshotSound); HookShutterSound(); }
