@@ -1973,6 +1973,7 @@ static void InitSafari(void) {
 
 // Specifiers moved out of the Settings main list, per category: 0 Tweaks, 1 Apps, 2 System Apps.
 static NSMutableArray *gCatSpecs[3];
+static NSMutableArray *gStoreWallet; // App Store + Wallet, first section of System Apps
 static NSString *const kJ17Cat = @"j17Category";
 
 static NSString *CatName(int c) {
@@ -2027,6 +2028,7 @@ static void OrganizeSettings(id ctrl) {
     if (![cur isKindOfClass:NSArray.class] || !cur.count) return;
     @try {
         for (int c = 0; c < 3; c++) if (!gCatSpecs[c]) gCatSpecs[c] = [NSMutableArray array];
+        if (!gStoreWallet) gStoreWallet = [NSMutableArray array];
         // classify every non-group specifier; system-app groups also take their unknown neighbours
         NSMutableArray *kept = [NSMutableArray array];
         NSMutableArray *group = [NSMutableArray array]; // current group: header + items
@@ -2039,10 +2041,6 @@ static void OrganizeSettings(id ctrl) {
             // Apple's group IDs on the Settings main page (iOS 16/17)
             BOOL appsGroup = [gid isEqualToString:@"THIRD_PARTY_GROUP"];
             BOOL systemGroup = [@[@"ACCOUNTS_GROUP", @"MEDIA_GROUP"] containsObject:gid ?: @""];
-            for (id sp in items) {
-                NSString *sid = [sp respondsToSelector:@selector(identifier)] ? [sp performSelector:@selector(identifier)] : nil;
-                if ([@[@"STORE", @"PASSBOOK"] containsObject:sid ?: @""]) systemGroup = YES; // App Store + Wallet group
-            }
             NSMutableArray *stay = [NSMutableArray array];
             BOOL sectionStarted = NO;
             for (id sp in items) {
@@ -2051,6 +2049,13 @@ static void OrganizeSettings(id ctrl) {
                     // System Apps keeps Apple's sections: start a new one for this group
                     [gCatSpecs[2] addObject:((id (*)(id, SEL))objc_msgSend)(objc_getClass("PSSpecifier"), @selector(emptyGroupSpecifier))];
                     sectionStarted = YES;
+                }
+                NSString *sid = [sp respondsToSelector:@selector(identifier)] ? [sp performSelector:@selector(identifier)] : nil;
+                if (!appsGroup && [@[@"STORE", @"PASSBOOK"] containsObject:sid ?: @""]) {
+                    // App Store and Wallet go to the first System Apps section, wherever Apple placed them
+                    if (![gStoreWallet containsObject:sp]) [gStoreWallet addObject:sp];
+                    moved = YES;
+                    continue;
                 }
                 int cat = SpecIsTweak(sp) ? 0 : appsGroup ? 1 : systemGroup ? 2 : -1;
                 if (cat < 0) { [stay addObject:sp]; continue; }
@@ -2070,7 +2075,7 @@ static void OrganizeSettings(id ctrl) {
         flush();
         BOOL hasLinks = NO;
         for (id sp in cur) if (SpecIsOurs(sp)) { hasLinks = YES; break; }
-        BOOL anyStored = gCatSpecs[0].count || gCatSpecs[1].count || gCatSpecs[2].count;
+        BOOL anyStored = gCatSpecs[0].count || gCatSpecs[1].count || gCatSpecs[2].count || gStoreWallet.count;
         if (!moved && (hasLinks || !anyStored)) return;
         // our three links go right after the first group (the Apple Account / search area)
         Class PSS = objc_getClass("PSSpecifier");
@@ -2131,6 +2136,7 @@ static id new_Prefs_specifiers(id self, SEL _cmd) {
     id r = orig_Prefs_specifiers(self, _cmd);
     if (fresh && B(@"groupSettingsApps")) {
         for (int c = 0; c < 3; c++) [gCatSpecs[c] removeAllObjects];
+        [gStoreWallet removeAllObjects];
         ScheduleOrganize(self);
     }
     return r;
@@ -2161,7 +2167,18 @@ static id J17Cat_specifiers(id self, SEL _cmd) {
         NSArray *items = [gCatSpecs[c] sortedArrayUsingComparator:^NSComparisonResult(id a, id b) {
             return [[a performSelector:@selector(name)] localizedCaseInsensitiveCompare:[b performSelector:@selector(name)] ?: @""];
         }];
-        if (c == 2) items = [gCatSpecs[c] copy]; // system apps keep Apple's order
+        if (c == 2) { // system apps: App Store + Wallet first, then Apple's own sections and order
+            NSMutableArray *sys = [NSMutableArray array];
+            if (gStoreWallet.count) {
+                [sys addObject:((id (*)(id, SEL))objc_msgSend)(objc_getClass("PSSpecifier"), @selector(emptyGroupSpecifier))];
+                [sys addObjectsFromArray:[gStoreWallet sortedArrayUsingComparator:^NSComparisonResult(id a, id b) {
+                    // App Store before Wallet
+                    return [[a performSelector:@selector(identifier)] isEqualToString:@"STORE"] ? NSOrderedAscending : NSOrderedDescending;
+                }]];
+            }
+            [sys addObjectsFromArray:gCatSpecs[2]];
+            items = sys;
+        }
         [out addObjectsFromArray:items];
     }
     [self setValue:out forKey:@"_specifiers"];
@@ -2422,7 +2439,7 @@ __attribute__((constructor)) static void Jynx17Init(void) {
         NSString *bid = NSBundle.mainBundle.bundleIdentifier;
         gIsSpringBoard = [bid isEqualToString:@"com.apple.springboard"];
         LoadPrefs();
-        Log(@"Jynx17 1.6.5 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
+        Log(@"Jynx17 1.6.6 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
         Log(@"hideVoicemailTab=%d hideThirdPartyCalls=%d", B(@"hideVoicemailTab"), B(@"hideThirdPartyCalls"));
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, PrefsChanged,
                                         CFSTR("com.local.jynx17/prefs.changed"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
