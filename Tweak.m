@@ -278,14 +278,9 @@ static BOOL TabShouldHide(UIViewController *vc) {
 
 static void (*orig_setVCs)(UITabBarController *, SEL, NSArray *, BOOL);
 static void new_setVCs(UITabBarController *self, SEL _cmd, NSArray *vcs, BOOL animated) {
-    static BOOL logged = NO;
     NSMutableArray *keep = [NSMutableArray array];
-    for (UIViewController *vc in vcs) {
-        if (!logged) Log(@"tab: %@ / %@", NSStringFromClass(vc.class),
-                         [vc isKindOfClass:UINavigationController.class] ? NSStringFromClass([((UINavigationController *)vc).viewControllers.firstObject class]) : @"-");
+    for (UIViewController *vc in vcs)
         if (!TabShouldHide(vc)) [keep addObject:vc];
-    }
-    if (!logged) { logged = YES; WriteReport(); }
     if (keep.count == 0) keep = [vcs mutableCopy]; // never leave the app with no tabs
     orig_setVCs(self, _cmd, keep, animated);
 }
@@ -333,36 +328,6 @@ static void HookCallFilter(const char *clsName) {
     free(ms);
 }
 
-static void ProbeSelectors(NSArray *imageHints, NSString *pattern) {
-    NSRegularExpression *re = [NSRegularExpression regularExpressionWithPattern:pattern options:NSRegularExpressionCaseInsensitive error:nil];
-    uint32_t n = _dyld_image_count();
-    NSUInteger hits = 0;
-    for (uint32_t i = 0; i < n && hits < 300; i++) {
-        const char *path = _dyld_get_image_name(i);
-        if (!path) continue;
-        NSString *p = @(path);
-        BOOL match = NO;
-        for (NSString *h in imageHints) if ([p containsString:h]) { match = YES; break; }
-        if (!match) continue;
-        unsigned int count = 0;
-        const char **names = objc_copyClassNamesForImage(path, &count);
-        for (unsigned int j = 0; j < count && hits < 300; j++) {
-            Class c = objc_getClass(names[j]);
-            unsigned int mc = 0;
-            Method *ms = class_copyMethodList(c, &mc);
-            for (unsigned int k = 0; k < mc; k++) {
-                NSString *sn = NSStringFromSelector(method_getName(ms[k]));
-                if ([re firstMatchInString:sn options:0 range:NSMakeRange(0, sn.length)]) {
-                    char rt[8] = {0}; method_getReturnType(ms[k], rt, sizeof(rt));
-                    Log(@"  sel -[%s %@] ret=%s", names[j], sn, rt);
-                    hits++;
-                }
-            }
-            free(ms);
-        }
-        free(names);
-    }
-}
 
 // ---- Exact call time in Recents ----
 static const void *kExactTimeKey = &kExactTimeKey;
@@ -434,19 +399,11 @@ static id new_recents_cellForRow(id self, SEL _cmd, UITableView *tv, NSIndexPath
             if ([calls isKindOfClass:NSArray.class] && ip.section == 0 && ip.row < (NSInteger)[calls count]) call = calls[ip.row];
         }
         id date = Get(call, @"date");
-        static BOOL logged = NO;
-        if (!logged) {
-            logged = YES;
-            UILabel *l = DateLabelInCell(cell);
-            Log(@"recents: cell %@, call %@, date %@, label '%@'", NSStringFromClass(cell.class), NSStringFromClass([call class]), date, l.text);
-            WriteReport();
-        }
         if ([date isKindOfClass:NSDate.class]) {
             objc_setAssociatedObject(cell, kExactTimeKey, ExactTimeString(date), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             ApplyExactTime(cell);
         }
-    } @catch (NSException *e) {
-        Log(@"recents: exception %@", e);
+    } @catch (__unused NSException *e) {
     }
     busy = NO;
     return cell;
@@ -502,19 +459,6 @@ static void new_Teachable_layoutSubviews(UIView *self, SEL _cmd) {
         Hide(Get(self, @"callToActionLabel"));
     } else {
         id cta = Get(self, @"callToActionLabel");
-        static int tl = 0;
-        if (tl < 2 && B(@"useCustomSwipeToUnlock")) {
-            tl++;
-            NSMutableArray *names = [NSMutableArray array];
-            for (UIView *sv in self.subviews) {
-                NSMutableArray *inner = [NSMutableArray array];
-                for (UIView *s2 in sv.subviews) [inner addObject:NSStringFromClass(s2.class)];
-                [names addObject:[NSString stringWithFormat:@"%@%@", NSStringFromClass(sv.class), inner]];
-            }
-            Log(@"teachable: callToActionLabel %@, container %@, subviews %@, text pref '%@'",
-                NSStringFromClass([cta class]), NSStringFromClass([Get(self, @"callToActionLabelContainerView") class]), names, S(@"swipeuptext"));
-            WriteReport();
-        }
         if ([cta isKindOfClass:UIView.class]) ApplyUnlockText(cta);
         else {
             id container = Get(self, @"callToActionLabelContainerView");
@@ -561,14 +505,6 @@ static void ApplyUnlockText(UIView *cta) {
 static void (*orig_CTA_layout)(UIView *, SEL);
 static void new_CTA_layout(UIView *self, SEL _cmd) {
     orig_CTA_layout(self, _cmd);
-    static int cl = 0;
-    if (cl < 2 && CustomUnlockText()) {
-        cl++;
-        NSMutableArray *names = [NSMutableArray array];
-        for (UIView *sv in self.subviews) [names addObject:NSStringFromClass(sv.class)];
-        Log(@"unlock label: %@ inner %@ subviews %@", NSStringFromClass(self.class), NSStringFromClass([Get(self, @"label") class]), names);
-        WriteReport();
-    }
     ApplyUnlockText(self);
 }
 static void (*orig_CTA_setText1)(id, SEL, NSString *);
@@ -668,7 +604,6 @@ static BOOL new_allowsCamera(id self, SEL _cmd, id *explanation) {
 static id (*orig_todayIfAvailable)(id, SEL);
 static id new_todayIfAvailable(id self, SEL _cmd) {
     if (B(@"disableTodayViewLockscreen")) {
-        static int tl = 0; if (tl < 3) { tl++; Log(@"widgets page removed from Lock Screen (_todayViewControllerIfAvailable -> nil)"); WriteReport(); }
         return nil;
     }
     return orig_todayIfAvailable(self, _cmd);
@@ -677,7 +612,6 @@ static id new_todayIfAvailable(id self, SEL _cmd) {
 static BOOL (*orig_allowsToday2)(id, SEL, id *);
 static BOOL new_allowsToday2(id self, SEL _cmd, id *explanation) {
     if (B(@"disableTodayViewLockscreen")) {
-        static int tl = 0; if (tl < 3) { tl++; Log(@"widgets swipe blocked (TodayView capability)"); WriteReport(); }
         return NO;
     }
     return orig_allowsToday2(self, _cmd, explanation);
@@ -685,7 +619,6 @@ static BOOL new_allowsToday2(id self, SEL _cmd, id *explanation) {
 static BOOL (*orig_allowsToday)(id, SEL, id *);
 static BOOL new_allowsToday(id self, SEL _cmd, id *explanation) {
     if (B(@"disableTodayViewLockscreen")) {
-        static int tl = 0; if (tl < 3) { tl++; Log(@"widgets swipe blocked (LockScreenTodayView capability)"); WriteReport(); }
         return NO;
     }
     return orig_allowsToday(self, _cmd, explanation);
@@ -766,8 +699,6 @@ static NSArray *FolderAppBundleIDs(id folderIcon, NSUInteger max) {
         if (bid && ![ids containsObject:bid]) [ids addObject:bid];
         if (ids.count >= max) break;
     }
-    static int dl = 0;
-    if (dl < 2) { dl++; Log(@"folder apps: folder %@ lists %lu icons %lu first %@ -> %@", NSStringFromClass([folder class]), (unsigned long)[lists count], (unsigned long)icons.count, NSStringFromClass([icons.firstObject class]), ids); WriteReport(); }
     return ids;
 }
 
@@ -812,8 +743,6 @@ static NSString *AppName(NSString *bid) {
 }
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)g shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)o { return YES; }
 - (void)fire:(UITapGestureRecognizer *)g {
-    static int fl = 0;
-    if (fl < 3) { fl++; Log(@"lock gesture fired, state %ld, taps %lu", (long)g.state, (unsigned long)g.numberOfTapsRequired); WriteReport(); }
     if (g.state != UIGestureRecognizerStateRecognized || !B(@"doubleTapLock")) return;
     id app = UIApplication.sharedApplication;
     SEL lock = NSSelectorFromString(@"_simulateLockButtonPress");
@@ -837,9 +766,6 @@ static void new_HomeScreen_didMove(UIView *self, SEL _cmd) {
         [self addGestureRecognizer:tap];
     }
     objc_setAssociatedObject(self, kLockGestureKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    Log(@"lock gesture installed on %@ (lock selector available: %d)", NSStringFromClass(self.class),
-        [UIApplication.sharedApplication respondsToSelector:NSSelectorFromString(@"_simulateLockButtonPress")]);
-    WriteReport();
 }
 
 // --- Folder apps menu ---
@@ -878,8 +804,6 @@ static id new_proposedItems(id self, SEL _cmd, id iconView, id proposed) {
     if (!IsFolderIcon(icon) || ([items isKindOfClass:NSArray.class] && HasOurItems(items))) return items;
     NSMutableArray *out = [FolderShortcutItems(icon) mutableCopy];
     if ([items isKindOfClass:NSArray.class]) [out addObjectsFromArray:items];
-    static int pl = 0;
-    if (pl < 2) { pl++; Log(@"proposed items for folder: %lu -> %lu", (unsigned long)[items count], (unsigned long)out.count); WriteReport(); }
     return out;
 }
 
@@ -888,8 +812,6 @@ static id new_IconView_shortcuts(id self, SEL _cmd) {
     id items = orig_IconView_shortcuts(self, _cmd);
     if (!B(@"folderAppMenu")) return items;
     id icon = Get(self, @"icon");
-    static int logs = 0;
-    if (logs < 3) { logs++; Log(@"shortcuts asked: iconView %@ icon %@ folder=%d items=%lu", NSStringFromClass([self class]), NSStringFromClass([icon class]), IsFolderIcon(icon), (unsigned long)[items count]); WriteReport(); }
     if (!IsFolderIcon(icon)) return items;
     NSMutableArray *out = [FolderShortcutItems(icon) mutableCopy];
     if ([items isKindOfClass:NSArray.class]) [out addObjectsFromArray:items];
@@ -942,8 +864,6 @@ static void new_FolderImage_layout(UIView *self, SEL _cmd) {
     if (!B(@"displayFolderIcon")) { [ov removeFromSuperview]; return; }
     id icon = Get(self, @"icon");
     NSString *bid = IsFolderIcon(icon) ? FolderAppBundleIDs(icon, 1).firstObject : nil;
-    static int flogs = 0;
-    if (flogs < 2) { flogs++; Log(@"folder image: icon %@ folder=%d firstApp %@ image %@", NSStringFromClass([icon class]), IsFolderIcon(icon), bid, bid ? AppIconImage(bid) : nil); WriteReport(); }
     if (!bid) { [ov removeFromSuperview]; return; }
     if (!ov) {
         ov = [[UIImageView alloc] initWithFrame:self.bounds];
@@ -968,8 +888,6 @@ static void new_FolderImage_layout(UIView *self, SEL _cmd) {
 static void (*orig_Pill_didMove)(UIView *, SEL);
 static void new_Pill_didMove(UIView *self, SEL _cmd) {
     orig_Pill_didMove(self, _cmd);
-    static int plogs = 0;
-    if (plogs < 3 && self.window) { plogs++; Log(@"home bar pill seen: %@ in %@", NSStringFromClass(self.class), NSStringFromClass(self.superview.class)); WriteReport(); }
     if (B(@"hideHomebarGlobally")) Hide(self);
 }
 static void (*orig_Pill_layout)(UIView *, SEL);
@@ -1020,14 +938,6 @@ static void new_Dock_layout(UIView *self, SEL _cmd) {
     orig_Dock_layout(self, _cmd);
     NSInteger style = [gPrefs[@"dockStyle"] integerValue];
     UIVisualEffectView *blur = (UIVisualEffectView *)[self viewWithTag:J17_DOCK_BLUR_TAG];
-    static BOOL logged = NO;
-    if (!logged) {
-        logged = YES;
-        NSMutableArray *names = [NSMutableArray array];
-        for (UIView *sv in self.subviews) [names addObject:[NSString stringWithFormat:@"%@ %@", NSStringFromClass(sv.class), NSStringFromCGRect(sv.frame)]];
-        Log(@"dock: %@ style %ld subviews %@", NSStringFromClass(self.class), (long)style, names);
-        WriteReport();
-    }
     if (style == 4) {   // Off: hide the whole dock and stop it catching touches
         Hide(self);
         if (self.userInteractionEnabled) self.userInteractionEnabled = NO;
@@ -1074,12 +984,12 @@ static void new_playScreenshotSound(id self, SEL _cmd) { if (B(@"disableSSSound"
 static BOOL IsShutter(SystemSoundID sid) { return sid == 1108; }
 static void (*orig_PlaySystemSound)(SystemSoundID);
 static void new_PlaySystemSound(SystemSoundID sid) {
-    if (B(@"disableSSSound") && IsShutter(sid)) { Log(@"blocked shutter sound %u", (unsigned)sid); return; }
+    if (B(@"disableSSSound") && IsShutter(sid)) return;
     orig_PlaySystemSound(sid);
 }
 static void (*orig_PlaySystemSoundCompletion)(SystemSoundID, void (^)(void));
 static void new_PlaySystemSoundCompletion(SystemSoundID sid, void (^done)(void)) {
-    if (B(@"disableSSSound") && IsShutter(sid)) { Log(@"blocked shutter sound %u", (unsigned)sid); if (done) done(); return; }
+    if (B(@"disableSSSound") && IsShutter(sid)) { if (done) done(); return; }
     orig_PlaySystemSoundCompletion(sid, done);
 }
 static void (*orig_PlayAlertWithOptions)(SystemSoundID, CFDictionaryRef, void (^)(void));
@@ -1089,7 +999,7 @@ static void new_PlayAlertWithOptions(SystemSoundID sid, CFDictionaryRef opts, vo
 }
 static void (*orig_PlaySystemSoundWithOptions)(SystemSoundID, CFDictionaryRef, void (^)(void));
 static void new_PlaySystemSoundWithOptions(SystemSoundID sid, CFDictionaryRef opts, void (^done)(void)) {
-    if (B(@"disableSSSound") && IsShutter(sid)) { Log(@"blocked shutter sound %u (options)", (unsigned)sid); if (done) done(); return; }
+    if (B(@"disableSSSound") && IsShutter(sid)) { if (done) done(); return; }
     orig_PlaySystemSoundWithOptions(sid, opts, done);
 }
 static void HookShutterSound(void) {
@@ -1099,7 +1009,6 @@ static void HookShutterSound(void) {
     if (withOpts) MSHookFunction(withOpts, (void *)new_PlaySystemSoundWithOptions, (void **)&orig_PlaySystemSoundWithOptions);
     void *alertOpts = dlsym(RTLD_DEFAULT, "AudioServicesPlayAlertSoundWithOptions");
     if (alertOpts) MSHookFunction(alertOpts, (void *)new_PlayAlertWithOptions, (void **)&orig_PlayAlertWithOptions);
-    Log(@"hooked AudioServices system sounds (shutter 1108)");
 }
 
 // --- Flashlight timeout ---
@@ -1114,7 +1023,6 @@ static void ScheduleFlashlightOff(id controller) {
         SEL off = NSSelectorFromString(@"turnFlashlightOffForReason:");
         if ([controller respondsToSelector:off]) ((void (*)(id, SEL, id))objc_msgSend)(controller, off, @"Jynx17 timeout");
         else if ([controller respondsToSelector:NSSelectorFromString(@"setLevel:")]) ((void (*)(id, SEL, float))objc_msgSend)(controller, NSSelectorFromString(@"setLevel:"), 0.0f);
-        Log(@"flashlight turned off after %ld s", (long)secs);
     });
 }
 static void (*orig_flashOn)(id, SEL, id);
@@ -1279,8 +1187,6 @@ static void ClearAllApps(void) {
             ((void (*)(id, SEL, id))objc_msgSend)(co, del, b);
         }
     }
-    Log(@"clear all: closed %lu apps, kept %@", (unsigned long)closed.count, keep);
-    WriteReport();
 }
 
 @interface J17SwitcherHandler : NSObject
@@ -1362,16 +1268,6 @@ static CGFloat SwitcherCardsBottom(UIView *root) {
 }
 
 static void UpdateClearButton(UIViewController *vc) {
-    static BOOL logged = NO;
-    if (!logged) {
-        logged = YES;
-        id co = SwitcherCoordinator();
-        Log(@"switcher: coordinator %@ visibleSel %d recent %d delete %d", NSStringFromClass([co class]),
-            [co respondsToSelector:NSSelectorFromString(@"isMainSwitcherVisible")],
-            [co respondsToSelector:NSSelectorFromString(@"recentAppLayouts")],
-            [co respondsToSelector:NSSelectorFromString(@"_deleteAppLayoutsMatchingBundleIdentifier:")]);
-        WriteReport();
-    }
     if (!B(@"switcherClearButton")) { if (gClearButton) { gClearButton.hidden = YES; gClearButton.alpha = 0; } return; }
     if (!vc.view.window) return;
     BOOL show = SwitcherVisible() && RecentLayouts().count > 0;
@@ -1389,8 +1285,6 @@ static void UpdateClearButton(UIViewController *vc) {
         if (pos == 2) {
             // Centered between the bottom of the cards and the bottom edge of the screen
             CGFloat cards = SwitcherCardsBottom(vc.view);
-            static BOOL cl = NO;
-            if (!cl && cards > 0) { cl = YES; Log(@"switcher: cards bottom %.1f of %.1f", cards, H); WriteReport(); }
             CGFloat y = cards > 0 ? cards + (H - cards - sz.height) / 2 : H - safe.bottom - sz.height - 28;
             f = CGRectMake((W - sz.width) / 2, y, sz.width, sz.height);
         } else {
@@ -1452,7 +1346,6 @@ static BOOL new_allowsCC(id self, SEL _cmd, id *explanation) {
 static void (*orig_ccPresent)(id, SEL, BOOL, id);
 static void new_ccPresent(id self, SEL _cmd, BOOL animated, id completion) {
     if (B(@"disableCCGB")) {
-        static int cl = 0; if (cl < 3) { cl++; Log(@"control center: presentation blocked"); WriteReport(); }
         if (completion) ((void (^)(void))completion)();
         return;
     }
@@ -1497,41 +1390,12 @@ static void RoundInnerLayers(UIView *v, CGSize size, int depth) {
         RoundInnerLayers(sv, size, depth + 1);
     }
 }
-static void DumpModule(UIView *v, int depth, NSMutableString *out) {
-    if (depth > 5) return;
-    for (UIView *sv in v.subviews) {
-        [out appendFormat:@"%@%@ %@ r=%.0f clip=%d mask=%d layer=%@ sublayers=%lu\n", [@"" stringByPaddingToLength:depth * 2 withString:@" " startingAtIndex:0],
-            NSStringFromClass(sv.class), NSStringFromCGSize(sv.bounds.size), sv.layer.cornerRadius, sv.layer.masksToBounds, sv.layer.mask != nil,
-            NSStringFromClass(sv.layer.class), (unsigned long)sv.layer.sublayers.count];
-        DumpModule(sv, depth + 1, out);
-    }
-}
 static void RoundModuleView(UIView *v) {
     CGSize sz = v.bounds.size;
     if (sz.width < 20 || sz.height < 20) return; // rounded in every state, expanded (long press) included
     ApplyRadius(v, ModuleRadius(sz));
     if (!v.clipsToBounds) v.clipsToBounds = YES;
     RoundInnerLayers(v, sz, 0);
-    // Log the layout of the first two expanded slider modules (volume / brightness) for diagnosis
-    static int dumps = 0;
-    BOOL hasMedia = NO;
-    if (MIN(sz.width, sz.height) > 110) {
-        NSMutableArray *stack = [NSMutableArray arrayWithObject:v];
-        NSUInteger seen = 0;
-        while (stack.count && seen < 300 && !hasMedia) {
-            UIView *x = stack.lastObject; [stack removeLastObject]; seen++;
-            NSString *n = NSStringFromClass(x.class);
-            if ([n hasPrefix:@"MRU"] || [n containsString:@"Volume"] || [n containsString:@"MediaControls"]) hasMedia = YES;
-            [stack addObjectsFromArray:x.subviews];
-        }
-    }
-    if (dumps < 0 && hasMedia) {
-        dumps++;
-        NSMutableString *out = [NSMutableString string];
-        DumpModule(v.superview ?: v, 0, out);
-        Log(@"expanded module %@ media=%d (parent %@):\n%@", NSStringFromCGSize(sz), hasMedia, NSStringFromClass(v.superview.class), out);
-        WriteReport();
-    }
 }
 static void (*orig_ccContainer_layout)(UIView *, SEL);
 // Sliders reset their own corner radius after the expand animation: force our value in their setters.
@@ -1577,8 +1441,6 @@ static void new_c18Volume_layout(UIView *self, SEL _cmd) {
     orig_c18Volume_layout(self, _cmd);
     if (!B(@"useRoundedCCModules")) return;
     CapsuleMasks(self, 0);
-    static int cl = 0;
-    if (cl < 2) { cl++; Log(@"C18VolumeView %@ rounded (mask %@)", NSStringFromCGSize(self.bounds.size), NSStringFromClass(self.layer.mask.class)); WriteReport(); }
     __weak UIView *weakSelf = self;
     dispatch_async(dispatch_get_main_queue(), ^{ UIView *v = weakSelf; if (v && B(@"useRoundedCCModules")) CapsuleMasks(v, 0); });
 }
@@ -1589,16 +1451,12 @@ static void HookMediaVolumeLayout(const char *clsName) {
     if (!c) return;
     SEL sel = @selector(layoutSubviews);
     IMP *slot = calloc(1, sizeof(IMP));
-    NSString *name = @(clsName);
     IMP imp = imp_implementationWithBlock(^(UIView *self) {
         ((void (*)(id, SEL))*slot)(self, sel);
         if (!B(@"useRoundedCCModules")) return;
         CGSize sz = self.bounds.size;
         if (MIN(sz.width, sz.height) < 40) return;           // leave small inline sliders (lock screen, Now Playing) alone
         CapsuleMasks(self, 0);
-        static NSMutableSet *logged;
-        if (!logged) logged = [NSMutableSet set];
-        if (![logged containsObject:name]) { [logged addObject:name]; Log(@"media volume: %@ %@ rounded", name, NSStringFromCGSize(sz)); WriteReport(); }
         __weak UIView *weakSelf = self;
         dispatch_async(dispatch_get_main_queue(), ^{ UIView *v = weakSelf; if (v && B(@"useRoundedCCModules")) CapsuleMasks(v, 0); });
     });
@@ -1671,9 +1529,8 @@ static void PowerOffWiFi(void) {
     Class c = objc_getClass("SBWiFiManager");
     id m = c ? Call0(c, @"sharedInstance") : nil;
     SEL set = NSSelectorFromString(@"setWiFiEnabled:");
-    if ([m respondsToSelector:set]) { ((void (*)(id, SEL, BOOL))objc_msgSend)(m, set, NO); Log(@"control center: Wi-Fi powered off"); }
-    else Log(@"control center: MISSING -[SBWiFiManager setWiFiEnabled:]");
-    WriteReport();
+    if ([m respondsToSelector:set]) ((void (*)(id, SEL, BOOL))objc_msgSend)(m, set, NO);
+    else { Log(@"control center: MISSING -[SBWiFiManager setWiFiEnabled:]"); WriteReport(); }
 }
 static void PowerOffBluetooth(void) {
     Class c = objc_getClass("BluetoothManager");
@@ -1681,8 +1538,7 @@ static void PowerOffBluetooth(void) {
     BOOL did = NO;
     if ([m respondsToSelector:NSSelectorFromString(@"setPowered:")]) { ((void (*)(id, SEL, BOOL))objc_msgSend)(m, NSSelectorFromString(@"setPowered:"), NO); did = YES; }
     if ([m respondsToSelector:NSSelectorFromString(@"setEnabled:")]) { ((void (*)(id, SEL, BOOL))objc_msgSend)(m, NSSelectorFromString(@"setEnabled:"), NO); did = YES; }
-    Log(did ? @"control center: Bluetooth powered off" : @"control center: MISSING BluetoothManager power methods");
-    WriteReport();
+    if (!did) { Log(@"control center: MISSING BluetoothManager power methods"); WriteReport(); }
 }
 static BOOL WiFiPowered(void) {
     Class c = objc_getClass("SBWiFiManager");
@@ -1707,8 +1563,6 @@ static void AfterRadioTap(id ctl, BOOL wifi) {
         id c = weakCtl;
         BOOL known = NO, selected = ControllerSelected(c, &known);
         BOOL powered = wifi ? WiFiPowered() : BluetoothPowered();
-        static int rl = 0;
-        if (rl < 6) { rl++; Log(@"control center: %@ tapped, button known %d selected %d, radio powered %d", wifi ? @"Wi-Fi" : @"Bluetooth", known, selected, powered); WriteReport(); }
         if (known && !selected && powered) { if (wifi) PowerOffWiFi(); else PowerOffBluetooth(); }
     });
 }
@@ -1759,29 +1613,6 @@ static void InitControlCenter(void) {
 
 #pragma mark - Class probe (helps fix the next round)
 
-static void ProbeClasses(NSArray *imageHints, NSString *pattern) {
-    NSRegularExpression *re = [NSRegularExpression regularExpressionWithPattern:pattern options:0 error:nil];
-    NSMutableArray *found = [NSMutableArray array];
-    uint32_t n = _dyld_image_count();
-    for (uint32_t i = 0; i < n; i++) {
-        const char *path = _dyld_get_image_name(i);
-        if (!path) continue;
-        NSString *p = @(path);
-        BOOL match = NO;
-        for (NSString *h in imageHints) if ([p containsString:h]) { match = YES; break; }
-        if (!match) continue;
-        unsigned int count = 0;
-        const char **names = objc_copyClassNamesForImage(path, &count);
-        for (unsigned int j = 0; j < count; j++) {
-            NSString *name = @(names[j]);
-            if ([re firstMatchInString:name options:0 range:NSMakeRange(0, name.length)])
-                [found addObject:[NSString stringWithFormat:@"%@  (%@)", name, p.lastPathComponent]];
-        }
-        free(names);
-    }
-    Log(@"--- probe: %lu classes matching %@ ---", (unsigned long)found.count, pattern);
-    for (NSString *s in [found sortedArrayUsingSelector:@selector(compare:)]) Log(@"  %@", s);
-}
 
 #pragma mark - Init
 
@@ -1825,7 +1656,7 @@ __attribute__((constructor)) static void Jynx17Init(void) {
         NSString *bid = NSBundle.mainBundle.bundleIdentifier;
         gIsSpringBoard = [bid isEqualToString:@"com.apple.springboard"];
         LoadPrefs();
-        Log(@"Jynx17 1.1.8 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
+        Log(@"Jynx17 1.1.9 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
         Log(@"hideVoicemailTab=%d hideThirdPartyCalls=%d", B(@"hideVoicemailTab"), B(@"hideThirdPartyCalls"));
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, PrefsChanged,
                                         CFSTR("com.local.jynx17/prefs.changed"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
@@ -1853,21 +1684,9 @@ __attribute__((constructor)) static void Jynx17Init(void) {
             if ([bid isEqualToString:@"com.apple.ScreenshotServicesService"])
             { HookAnywhere(@selector(playScreenshotSound), @[@"Screenshot"], (IMP)new_playScreenshotSound, (IMP *)&orig_playScreenshotSound); HookShutterSound(); }
             if (B(@"replaceDictationKey")) InitKeyboard();
-            if (![bid isEqualToString:@"com.apple.mobilephone"]) return; // other apps: keyboard only, no probe/popup
+            if (![bid isEqualToString:@"com.apple.mobilephone"]) return; // other apps: keyboard only
         }
         WriteReport();
 
-        if (gIsSpringBoard) {
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(45 * NSEC_PER_SEC)), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-                WriteReport();
-            });
-        } else {
-            // Phone: collect the class/selector probe into the report (no popup).
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2 * NSEC_PER_SEC)), dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-                ProbeClasses(kPhoneImages(), @"(Recent|TabBar|BottomBar|Voicemail)");
-                ProbeSelectors(@[@"MobilePhone", @"CallHistory", @"PhoneUI", @"TelephonyUI"], @"(voicemailTab|showVoicemail|thirdParty|serviceProvider|showsThirdParty|recentCalls)");
-                WriteReport();
-            });
-        }
     }
 }
