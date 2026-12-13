@@ -1493,8 +1493,9 @@ static void RoundInnerLayers(UIView *v, CGSize size, int depth) {
 static void DumpModule(UIView *v, int depth, NSMutableString *out) {
     if (depth > 5) return;
     for (UIView *sv in v.subviews) {
-        [out appendFormat:@"%@%@ %@ r=%.0f mask=%d\n", [@"" stringByPaddingToLength:depth * 2 withString:@" " startingAtIndex:0],
-            NSStringFromClass(sv.class), NSStringFromCGSize(sv.bounds.size), sv.layer.cornerRadius, sv.layer.mask != nil];
+        [out appendFormat:@"%@%@ %@ r=%.0f clip=%d mask=%d layer=%@ sublayers=%lu\n", [@"" stringByPaddingToLength:depth * 2 withString:@" " startingAtIndex:0],
+            NSStringFromClass(sv.class), NSStringFromCGSize(sv.bounds.size), sv.layer.cornerRadius, sv.layer.masksToBounds, sv.layer.mask != nil,
+            NSStringFromClass(sv.layer.class), (unsigned long)sv.layer.sublayers.count];
         DumpModule(sv, depth + 1, out);
     }
 }
@@ -1506,11 +1507,22 @@ static void RoundModuleView(UIView *v) {
     RoundInnerLayers(v, sz, 0);
     // Log the layout of the first two expanded slider modules (volume / brightness) for diagnosis
     static int dumps = 0;
-    if (dumps < 2 && IsNarrow(sz) && MIN(sz.width, sz.height) > 110) {
+    BOOL hasMedia = NO;
+    if (MIN(sz.width, sz.height) > 110) {
+        NSMutableArray *stack = [NSMutableArray arrayWithObject:v];
+        NSUInteger seen = 0;
+        while (stack.count && seen < 300 && !hasMedia) {
+            UIView *x = stack.lastObject; [stack removeLastObject]; seen++;
+            NSString *n = NSStringFromClass(x.class);
+            if ([n hasPrefix:@"MRU"] || [n containsString:@"Volume"] || [n containsString:@"MediaControls"]) hasMedia = YES;
+            [stack addObjectsFromArray:x.subviews];
+        }
+    }
+    if (dumps < 4 && MIN(sz.width, sz.height) > 110 && (hasMedia || IsNarrow(sz))) {
         dumps++;
         NSMutableString *out = [NSMutableString string];
         DumpModule(v.superview ?: v, 0, out);
-        Log(@"expanded slider module %@ (parent %@):\n%@", NSStringFromCGSize(sz), NSStringFromClass(v.superview.class), out);
+        Log(@"expanded module %@ media=%d (parent %@):\n%@", NSStringFromCGSize(sz), hasMedia, NSStringFromClass(v.superview.class), out);
         WriteReport();
     }
 }
@@ -1742,7 +1754,7 @@ __attribute__((constructor)) static void Jynx17Init(void) {
         NSString *bid = NSBundle.mainBundle.bundleIdentifier;
         gIsSpringBoard = [bid isEqualToString:@"com.apple.springboard"];
         LoadPrefs();
-        Log(@"Jynx17 1.1.4 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
+        Log(@"Jynx17 1.1.5 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
         Log(@"hideVoicemailTab=%d hideThirdPartyCalls=%d", B(@"hideVoicemailTab"), B(@"hideThirdPartyCalls"));
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, PrefsChanged,
                                         CFSTR("com.local.jynx17/prefs.changed"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
@@ -1776,8 +1788,7 @@ __attribute__((constructor)) static void Jynx17Init(void) {
 
         if (gIsSpringBoard) {
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(15 * NSEC_PER_SEC)), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-                ProbeSelectors(@[@"ControlCenter", @"SpringBoard"],
-                               @"(buttonTapped|updateStatusText|ControlCenterWithExplanation|presentAnimated:withCompletionHandler|setWiFiEnabled|setPowered)");
+                ProbeClasses(@[@"MediaRemoteUI", @"MediaControls", @"ControlCenter"], @"(Volume|Slider)");
                 WriteReport();
             });
         } else {
