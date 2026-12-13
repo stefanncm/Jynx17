@@ -1509,13 +1509,48 @@ static void RoundModuleView(UIView *v) {
     if (dumps < 2 && IsNarrow(sz) && MIN(sz.width, sz.height) > 110) {
         dumps++;
         NSMutableString *out = [NSMutableString string];
-        DumpModule(v, 0, out);
-        Log(@"expanded slider module %@:\n%@", NSStringFromCGSize(sz), out);
+        DumpModule(v.superview ?: v, 0, out);
+        Log(@"expanded slider module %@ (parent %@):\n%@", NSStringFromCGSize(sz), NSStringFromClass(v.superview.class), out);
         WriteReport();
     }
 }
 static void (*orig_ccContainer_layout)(UIView *, SEL);
-static void new_ccContainer_layout(UIView *self, SEL _cmd) { orig_ccContainer_layout(self, _cmd); if (B(@"useRoundedCCModules")) RoundModuleView(self); }
+// The expanded platter is drawn next to the module content (same size), not inside it: round those too.
+static void RoundModuleSiblings(UIView *content) {
+    UIView *parent = content.superview;
+    if (!parent) return;
+    CGSize sz = content.bounds.size;
+    CGFloat r = ModuleRadius(sz);
+    for (UIView *sib in parent.subviews) {
+        if (sib == content) continue;
+        CGSize s2 = sib.bounds.size;
+        if (fabs(s2.width - sz.width) < 16 && fabs(s2.height - sz.height) < 16 && s2.width > 20 && s2.height > 20) {
+            ApplyRadius(sib, r);
+            if (!sib.clipsToBounds && ![sib isKindOfClass:UIVisualEffectView.class]) sib.clipsToBounds = YES;
+            RoundInnerLayers(sib, s2, 0);
+        }
+    }
+    CGSize ps = parent.bounds.size;
+    if (fabs(ps.width - sz.width) < 16 && fabs(ps.height - sz.height) < 16) ApplyRadius(parent, r);
+}
+static void new_ccContainer_layout(UIView *self, SEL _cmd) {
+    orig_ccContainer_layout(self, _cmd);
+    if (!B(@"useRoundedCCModules")) return;
+    RoundModuleView(self);
+    RoundModuleSiblings(self);
+}
+static void (*orig_ccModuleContainer_layout)(UIView *, SEL);
+static void new_ccModuleContainer_layout(UIView *self, SEL _cmd) {
+    orig_ccModuleContainer_layout(self, _cmd);
+    if (!B(@"useRoundedCCModules")) return;
+    // round the module's own background layers (same size as this container)
+    CGSize sz = self.bounds.size;
+    if (sz.width < 20 || sz.height < 20) return;
+    for (UIView *sv in self.subviews) {
+        CGSize s2 = sv.bounds.size;
+        if (fabs(s2.width - sz.width) < 16 && fabs(s2.height - sz.height) < 16) ApplyRadius(sv, ModuleRadius(s2));
+    }
+}
 
 // Bluetooth & WiFi: really power off when turned off from Control Center
 static BOOL ControllerSelected(id ctl, BOOL *known) {
@@ -1589,8 +1624,12 @@ static void TryHookCCModules(void) {
         Hook("CCUIStatusLabel", @selector(setHidden:), (IMP)new_ccStatusLabel_setHidden, (IMP *)&orig_ccStatusLabel_setHidden);
         labelDone = YES;
     }
-    if (!containerDone && objc_getClass("CCUIContentModuleContentContainerView"))
-        { Hook("CCUIContentModuleContentContainerView", @selector(layoutSubviews), (IMP)new_ccContainer_layout, (IMP *)&orig_ccContainer_layout); containerDone = YES; }
+    if (!containerDone && objc_getClass("CCUIContentModuleContentContainerView")) {
+        Hook("CCUIContentModuleContentContainerView", @selector(layoutSubviews), (IMP)new_ccContainer_layout, (IMP *)&orig_ccContainer_layout);
+        if (objc_getClass("CCUIContentModuleContainerView"))
+            Hook("CCUIContentModuleContainerView", @selector(layoutSubviews), (IMP)new_ccModuleContainer_layout, (IMP *)&orig_ccModuleContainer_layout);
+        containerDone = YES;
+    }
     if (!wifiDone && objc_getClass("CCUIConnectivityWifiViewController"))
         { Hook("CCUIConnectivityWifiViewController", NSSelectorFromString(@"buttonTapped:"), (IMP)new_wifiTapped, (IMP *)&orig_wifiTapped); wifiDone = YES; }
     if (!btDone && objc_getClass("CCUIConnectivityBluetoothViewController"))
@@ -1677,7 +1716,7 @@ __attribute__((constructor)) static void Jynx17Init(void) {
         NSString *bid = NSBundle.mainBundle.bundleIdentifier;
         gIsSpringBoard = [bid isEqualToString:@"com.apple.springboard"];
         LoadPrefs();
-        Log(@"Jynx17 1.1.2 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
+        Log(@"Jynx17 1.1.3 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
         Log(@"hideVoicemailTab=%d hideThirdPartyCalls=%d", B(@"hideVoicemailTab"), B(@"hideThirdPartyCalls"));
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, PrefsChanged,
                                         CFSTR("com.local.jynx17/prefs.changed"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
