@@ -1438,6 +1438,10 @@ static void new_ccStatusUpdate(id self, SEL _cmd, id text, id subtitle, BOOL ani
 }
 static void (*orig_ccStatusLabel_layout)(UIView *, SEL);
 static void new_ccStatusLabel_layout(UIView *self, SEL _cmd) { orig_ccStatusLabel_layout(self, _cmd); if (B(@"hideCCHints")) Hide(self); }
+static void (*orig_ccStatusLabel_setAlpha)(UIView *, SEL, CGFloat);
+static void new_ccStatusLabel_setAlpha(UIView *self, SEL _cmd, CGFloat a) { orig_ccStatusLabel_setAlpha(self, _cmd, B(@"hideCCHints") ? 0 : a); }
+static void (*orig_ccStatusLabel_setHidden)(UIView *, SEL, BOOL);
+static void new_ccStatusLabel_setHidden(UIView *self, SEL _cmd, BOOL h) { orig_ccStatusLabel_setHidden(self, _cmd, B(@"hideCCHints") ? YES : h); }
 
 // Disable Completely: Control Center can't be opened
 static BOOL (*orig_allowsCC)(id, SEL, id *);
@@ -1455,19 +1459,39 @@ static void new_ccPresent(id self, SEL _cmd, BOOL animated, id completion) {
     orig_ccPresent(self, _cmd, animated, completion);
 }
 
-// Use Rounded Modules: circles for square tiles, capsules for wide ones, also while expanded
+// Use Rounded Modules: 1x1 tiles -> circles, tall/wide tiles -> capsules, big squares -> rounded squares.
+static CGFloat ModuleRadius(CGSize sz) {
+    BOOL square = fabs(sz.width - sz.height) < 4;
+    if (square && sz.width > 110) return (sz.width - 15) / 4;   // 2x2: corners match a 1x1 circle
+    return MIN(sz.width, sz.height) / 2;                       // 1x1 circle, 1x2 / 2x1 capsule
+}
+static void ApplyRadius(UIView *v, CGFloat r) {
+    if (v.layer.cornerRadius != r) v.layer.cornerRadius = r;
+    if (v.layer.cornerCurve != kCACornerCurveCircular) v.layer.cornerCurve = kCACornerCurveCircular;
+    for (NSString *k in @[@"setContinuousSliderCornerRadius:", @"setContinuousCornerRadius:", @"_setContinuousCornerRadius:"]) {
+        SEL sel = NSSelectorFromString(k);
+        if ([v respondsToSelector:sel]) { ((void (*)(id, SEL, CGFloat))objc_msgSend)(v, sel, r); break; }
+    }
+}
+// Round the module and every full-size layer inside it (backgrounds, sliders), so expanded sliders match.
+static void RoundFullSizeLayers(UIView *v, CGSize size, CGFloat r, int depth) {
+    if (depth > 4) return;
+    for (UIView *sv in v.subviews) {
+        CGSize s2 = sv.bounds.size;
+        if (fabs(s2.width - size.width) < 3 && fabs(s2.height - size.height) < 3) {
+            ApplyRadius(sv, r);
+            if (!sv.clipsToBounds && ![sv isKindOfClass:UIVisualEffectView.class]) sv.clipsToBounds = YES;
+        }
+        RoundFullSizeLayers(sv, size, r, depth + 1);
+    }
+}
 static void RoundModuleView(UIView *v) {
     CGSize sz = v.bounds.size;
     if (sz.width < 20 || sz.height < 20) return; // rounded in every state, expanded (long press) included
-    CGFloat r = MIN(sz.width, sz.height) / 2;
-    if (v.layer.cornerRadius != r) { v.layer.cornerRadius = r; v.layer.cornerCurve = kCACornerCurveCircular; }
+    CGFloat r = ModuleRadius(sz);
+    ApplyRadius(v, r);
     if (!v.clipsToBounds) v.clipsToBounds = YES;
-    for (UIView *sv in v.subviews) {
-        NSString *n = NSStringFromClass(sv.class);
-        if ([n containsString:@"Material"] || [n containsString:@"Background"]) {
-            if (sv.layer.cornerRadius != r) { sv.layer.cornerRadius = r; sv.layer.cornerCurve = kCACornerCurveCircular; }
-        }
-    }
+    RoundFullSizeLayers(v, sz, r, 0);
 }
 static void (*orig_ccContainer_layout)(UIView *, SEL);
 static void new_ccContainer_layout(UIView *self, SEL _cmd) { orig_ccContainer_layout(self, _cmd); if (B(@"useRoundedCCModules")) RoundModuleView(self); }
@@ -1500,36 +1524,56 @@ static void PowerOffBluetooth(void) {
     Log(did ? @"control center: Bluetooth powered off" : @"control center: MISSING BluetoothManager power methods");
     WriteReport();
 }
-static void (*orig_wifiTapped)(id, SEL, id, id);
-static void new_wifiTapped(id self, SEL _cmd, id sender, id event) {
-    BOOL known = NO, wasOn = ControllerSelected(self, &known);
-    orig_wifiTapped(self, _cmd, sender, event);
-    if (B(@"disableRadiosOnTap") && known && wasOn)
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ PowerOffWiFi(); });
-    else if (B(@"disableRadiosOnTap") && !known) { Log(@"control center: Wi-Fi button state unknown"); WriteReport(); }
+static BOOL WiFiPowered(void) {
+    Class c = objc_getClass("SBWiFiManager");
+    id m = c ? Call0(c, @"sharedInstance") : nil;
+    SEL sel = NSSelectorFromString(@"wiFiEnabled");
+    return [m respondsToSelector:sel] ? ((BOOL (*)(id, SEL))objc_msgSend)(m, sel) : NO;
 }
-static void (*orig_btTapped)(id, SEL, id, id);
-static void new_btTapped(id self, SEL _cmd, id sender, id event) {
-    BOOL known = NO, wasOn = ControllerSelected(self, &known);
-    orig_btTapped(self, _cmd, sender, event);
-    if (B(@"disableRadiosOnTap") && known && wasOn)
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ PowerOffBluetooth(); });
-    else if (B(@"disableRadiosOnTap") && !known) { Log(@"control center: Bluetooth button state unknown"); WriteReport(); }
+static BOOL BluetoothPowered(void) {
+    Class c = objc_getClass("BluetoothManager");
+    id m = c ? Call0(c, @"sharedInstance") : nil;
+    for (NSString *k in @[@"powered", @"enabled"]) {
+        SEL sel = NSSelectorFromString(k);
+        if ([m respondsToSelector:sel]) return ((BOOL (*)(id, SEL))objc_msgSend)(m, sel);
+    }
+    return NO;
 }
+// After the tap: if the button now shows "off" but the radio is still powered, really power it off.
+static void AfterRadioTap(id ctl, BOOL wifi) {
+    if (!B(@"disableRadiosOnTap")) return;
+    __weak id weakCtl = ctl;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        id c = weakCtl;
+        BOOL known = NO, selected = ControllerSelected(c, &known);
+        BOOL powered = wifi ? WiFiPowered() : BluetoothPowered();
+        static int rl = 0;
+        if (rl < 6) { rl++; Log(@"control center: %@ tapped, button known %d selected %d, radio powered %d", wifi ? @"Wi-Fi" : @"Bluetooth", known, selected, powered); WriteReport(); }
+        if (known && !selected && powered) { if (wifi) PowerOffWiFi(); else PowerOffBluetooth(); }
+    });
+}
+static void (*orig_wifiTapped)(id, SEL, id);
+static void new_wifiTapped(id self, SEL _cmd, id sender) { orig_wifiTapped(self, _cmd, sender); AfterRadioTap(self, YES); }
+static void (*orig_btTapped)(id, SEL, id);
+static void new_btTapped(id self, SEL _cmd, id sender) { orig_btTapped(self, _cmd, sender); AfterRadioTap(self, NO); }
 
 // The connectivity module is a bundle that loads the first time Control Center opens: hook it then.
 static void TryHookCCModules(void) {
     static BOOL statusDone, labelDone, containerDone, wifiDone, btDone;
     if (!statusDone && objc_getClass("CCUIStatusLabelViewController"))
         { Hook("CCUIStatusLabelViewController", NSSelectorFromString(@"updateStatusText:subtitle:animated:"), (IMP)new_ccStatusUpdate, (IMP *)&orig_ccStatusUpdate); statusDone = YES; }
-    if (!labelDone && objc_getClass("CCUIStatusLabel"))
-        { Hook("CCUIStatusLabel", @selector(layoutSubviews), (IMP)new_ccStatusLabel_layout, (IMP *)&orig_ccStatusLabel_layout); labelDone = YES; }
+    if (!labelDone && objc_getClass("CCUIStatusLabel")) {
+        Hook("CCUIStatusLabel", @selector(layoutSubviews), (IMP)new_ccStatusLabel_layout, (IMP *)&orig_ccStatusLabel_layout);
+        Hook("CCUIStatusLabel", @selector(setAlpha:), (IMP)new_ccStatusLabel_setAlpha, (IMP *)&orig_ccStatusLabel_setAlpha);
+        Hook("CCUIStatusLabel", @selector(setHidden:), (IMP)new_ccStatusLabel_setHidden, (IMP *)&orig_ccStatusLabel_setHidden);
+        labelDone = YES;
+    }
     if (!containerDone && objc_getClass("CCUIContentModuleContentContainerView"))
         { Hook("CCUIContentModuleContentContainerView", @selector(layoutSubviews), (IMP)new_ccContainer_layout, (IMP *)&orig_ccContainer_layout); containerDone = YES; }
     if (!wifiDone && objc_getClass("CCUIConnectivityWifiViewController"))
-        { Hook("CCUIConnectivityWifiViewController", NSSelectorFromString(@"buttonTapped:forEvent:"), (IMP)new_wifiTapped, (IMP *)&orig_wifiTapped); wifiDone = YES; }
+        { Hook("CCUIConnectivityWifiViewController", NSSelectorFromString(@"buttonTapped:"), (IMP)new_wifiTapped, (IMP *)&orig_wifiTapped); wifiDone = YES; }
     if (!btDone && objc_getClass("CCUIConnectivityBluetoothViewController"))
-        { Hook("CCUIConnectivityBluetoothViewController", NSSelectorFromString(@"buttonTapped:forEvent:"), (IMP)new_btTapped, (IMP *)&orig_btTapped); btDone = YES; }
+        { Hook("CCUIConnectivityBluetoothViewController", NSSelectorFromString(@"buttonTapped:"), (IMP)new_btTapped, (IMP *)&orig_btTapped); btDone = YES; }
 }
 static void CCImageAdded(const struct mach_header *mh, intptr_t slide) {
     Dl_info info;
@@ -1612,7 +1656,7 @@ __attribute__((constructor)) static void Jynx17Init(void) {
         NSString *bid = NSBundle.mainBundle.bundleIdentifier;
         gIsSpringBoard = [bid isEqualToString:@"com.apple.springboard"];
         LoadPrefs();
-        Log(@"Jynx17 1.1.0 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
+        Log(@"Jynx17 1.1.1 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
         Log(@"hideVoicemailTab=%d hideThirdPartyCalls=%d", B(@"hideVoicemailTab"), B(@"hideThirdPartyCalls"));
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, PrefsChanged,
                                         CFSTR("com.local.jynx17/prefs.changed"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
