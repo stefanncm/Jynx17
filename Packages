@@ -1,27 +1,4 @@
 Package: com.stefanncm.orbit17
-Version: 1.7.3
-Architecture: iphoneos-arm64e
-Maintainer: stefanncm
-Installed-Size: 1040
-Depends: mobilesubstrate, preferenceloader, firmware (>= 17.0)
-Conflicts: com.local.jynx17, com.local.orbit17
-Replaces: com.local.jynx17, com.local.orbit17
-Provides: com.local.orbit17
-Filename: debs/com.stefanncm.orbit17_1.7.3_iphoneos-arm64e.deb
-Size: 115744
-MD5sum: 0e81802063cfdb305718678fb0be96d1
-SHA1: c2b130888d78cfa33a5c523f4a2461d0a5dee8be
-SHA256: db8d0a66946dd7061fd0e059822f2708f1f6723d644621ae1dbf8ea0140aa90e
-Section: Tweaks
-Homepage: https://github.com/stefanncm/Orbit17
-Description: All-in-one tweak for iOS 17: Lock Screen, Phone, SpringBoard, App Switcher, Control Center, WhatsApp, Settings grouping and more, with backup and restore.
-Author: stefanncm
-Depiction: https://stefanncm.github.io/Orbit17/depictions/orbit17.html
-Icon: https://stefanncm.github.io/Orbit17/icon.png
-Name: Orbit17
-Sileodepiction: https://stefanncm.github.io/Orbit17/depictions/orbit17.json
-
-Package: com.stefanncm.orbit17
 Version: 1.7.4
 Architecture: iphoneos-arm64e
 Maintainer: stefanncm
@@ -104,6 +81,29 @@ Size: 118046
 MD5sum: fc0507d2a83f580ae7ff565be2595224
 SHA1: d10e7f5a55826d8cbfdbd10d47e290a19795a99f
 SHA256: 3004290edce126274259ab5d8efaa8f28a5836d06c356034935650bdb95a42a8
+Section: Tweaks
+Homepage: https://github.com/stefanncm/Orbit17
+Description: All-in-one tweak for iOS 17: Lock Screen, Phone, SpringBoard, App Switcher, Control Center, WhatsApp, Settings grouping and more, with backup and restore.
+Author: stefanncm
+Depiction: https://stefanncm.github.io/Orbit17/depictions/orbit17.html
+Icon: https://stefanncm.github.io/Orbit17/icon.png
+Name: Orbit17
+Sileodepiction: https://stefanncm.github.io/Orbit17/depictions/orbit17.json
+
+Package: com.stefanncm.orbit17
+Version: 1.7.9
+Architecture: iphoneos-arm64e
+Maintainer: stefanncm
+Installed-Size: 1040
+Depends: mobilesubstrate, preferenceloader, firmware (>= 17.0)
+Conflicts: com.local.jynx17, com.local.orbit17
+Replaces: com.local.jynx17, com.local.orbit17
+Provides: com.local.orbit17
+Filename: debs/com.stefanncm.orbit17_1.7.9_iphoneos-arm64e.deb
+Size: 115918
+MD5sum: 65c4c1a9121a01c3255d970f649d6fc4
+SHA1: 9f64721ceee6fbc8ece9f198fc055f97e3e0003f
+SHA256: 72735e744b0ace5a157adc65e8261f6447c88ca3894fdff69ce759de51c1cf60
 Section: Tweaks
 Homepage: https://github.com/stefanncm/Orbit17
 Description: All-in-one tweak for iOS 17: Lock Screen, Phone, SpringBoard, App Switcher, Control Center, WhatsApp, Settings grouping and more, with backup and restore.
