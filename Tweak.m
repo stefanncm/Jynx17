@@ -892,7 +892,7 @@ static void new_frontDisplayDidChange(id self, SEL _cmd, id display) {
         NSString *fcls = display ? NSStringFromClass([display class]) : @"";
         if ((fbid && [fbid rangeOfString:@"carplay" options:NSCaseInsensitiveSearch].location != NSNotFound)
             || [fcls containsString:@"CarPlay"] || [fcls containsString:@"TransientOverlay"]) {
-            Log(@"front display: %@ %@ %@", fcls, fbid ?: @"", [display isKindOfClass:UIViewController.class] ? OverlayDetails(display) : @"");
+            Log(@"front display: %@ %@", fcls, fbid ?: @"");
             WriteReport();
         }
     }
@@ -1198,27 +1198,28 @@ static void InitKeyboard(void) {
 // exact class can be targeted if this guess misses.
 static NSMutableSet *gSeenWindows;
 // What a remote overlay (remote alert) is showing: its service / app and scene, read defensively.
+// What a remote overlay (remote alert) is showing, read SAFELY: only real getter methods that return objects
+// (no KVC, no instance-variable access - that crashed SpringBoard in 1.7.6).
 static NSString *OverlayDetails(UIViewController *vc) {
     NSMutableArray *out = [NSMutableArray array];
-    NSArray *keys = @[@"serviceBundleIdentifier", @"_serviceBundleIdentifier", @"serviceName", @"definition", @"_definition",
-                      @"remoteAlertDefinition", @"sceneHandle", @"_sceneHandle", @"sceneIdentifier", @"bundleIdentifier",
-                      @"viewControllerClassName", @"configurationContext", @"_configurationContext"];
+    NSArray *keys = @[@"serviceBundleIdentifier", @"serviceName", @"bundleIdentifier", @"viewControllerClassName", @"sceneIdentifier"];
     NSMutableArray *vcs = [NSMutableArray arrayWithObject:vc];
     [vcs addObjectsFromArray:vc.childViewControllers];
     for (UIViewController *v in vcs) {
         for (NSString *k in keys) {
+            SEL sel = NSSelectorFromString(k);
+            Method m = class_getInstanceMethod(object_getClass(v), sel);
+            if (!m || method_getNumberOfArguments(m) != 2) continue;
+            char rt[8] = {0};
+            method_getReturnType(m, rt, sizeof(rt));
+            if (rt[0] != '@') continue;
             id val = nil;
-            @try { val = [v valueForKey:k]; } @catch (NSException *e) { continue; }
-            if (!val) continue;
-            NSString *d = [[val description] stringByReplacingOccurrencesOfString:@"\n" withString:@" "];
-            if (d.length > 300) d = [d substringToIndex:300];
-            [out addObject:[NSString stringWithFormat:@"%@.%@=%@", NSStringFromClass(v.class), k, d]];
+            @try { val = ((id (*)(id, SEL))objc_msgSend)(v, sel); } @catch (NSException *e) { continue; }
+            if (![val isKindOfClass:NSString.class]) continue;
+            [out addObject:[NSString stringWithFormat:@"%@.%@=%@", NSStringFromClass(v.class), k, val]];
         }
     }
-    NSString *desc = [vc.description stringByReplacingOccurrencesOfString:@"\n" withString:@" "];
-    if (desc.length > 400) desc = [desc substringToIndex:400];
-    [out addObject:[NSString stringWithFormat:@"desc=%@", desc]];
-    return [out componentsJoinedByString:@" | "];
+    return out.count ? [out componentsJoinedByString:@" | "] : @"no service info";
 }
 
 static NSString *WindowDescription(UIWindow *w) {
@@ -1226,7 +1227,7 @@ static NSString *WindowDescription(UIWindow *w) {
     UIViewController *vc = w.rootViewController;
     for (int i = 0; vc && i < 6; i++) { [parts addObject:NSStringFromClass(vc.class)]; vc = vc.presentedViewController; }
     for (UIViewController *c in w.rootViewController.childViewControllers) [parts addObject:NSStringFromClass(c.class)];
-    if ([NSStringFromClass(w.rootViewController.class) containsString:@"TransientOverlay"])
+    if (B(@"disableCarPlayPopup") && [NSStringFromClass(w.rootViewController.class) containsString:@"TransientOverlay"])
         [parts addObject:[NSString stringWithFormat:@"{%@}", OverlayDetails(w.rootViewController)]];
     return [parts componentsJoinedByString:@" > "];
 }
@@ -2571,7 +2572,7 @@ __attribute__((constructor)) static void Orbit17Init(void) {
         NSString *bid = NSBundle.mainBundle.bundleIdentifier;
         gIsSpringBoard = [bid isEqualToString:@"com.apple.springboard"];
         LoadPrefs();
-        Log(@"Orbit17 1.7.6 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
+        Log(@"Orbit17 1.7.7 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
         Log(@"hideVoicemailTab=%d hideThirdPartyCalls=%d", B(@"hideVoicemailTab"), B(@"hideThirdPartyCalls"));
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, PrefsChanged,
                                         CFSTR("com.local.orbit17/prefs.changed"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
