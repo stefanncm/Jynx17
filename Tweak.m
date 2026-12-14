@@ -883,13 +883,16 @@ static void CloseOpenFolder(void) {
     if ([ctl respondsToSelector:timer]) ((void (*)(id, SEL))objc_msgSend)(ctl, timer);
 }
 
+static NSString *OverlayDetails(UIViewController *vc);
 static void (*orig_frontDisplayDidChange)(id, SEL, id);
 static void new_frontDisplayDidChange(id self, SEL _cmd, id display) {
     orig_frontDisplayDidChange(self, _cmd, display);
     {   // CarPlay popup report: the splash may be an app brought to the front
         NSString *fbid = [display respondsToSelector:@selector(bundleIdentifier)] ? [display performSelector:@selector(bundleIdentifier)] : nil;
-        if ([fbid rangeOfString:@"carplay" options:NSCaseInsensitiveSearch].location != NSNotFound || [NSStringFromClass([display class]) rangeOfString:@"CarPlay"].location != NSNotFound) {
-            Log(@"front display: %@ %@", NSStringFromClass([display class]), fbid);
+        NSString *fcls = display ? NSStringFromClass([display class]) : @"";
+        if ((fbid && [fbid rangeOfString:@"carplay" options:NSCaseInsensitiveSearch].location != NSNotFound)
+            || [fcls containsString:@"CarPlay"] || [fcls containsString:@"TransientOverlay"]) {
+            Log(@"front display: %@ %@ %@", fcls, fbid ?: @"", [display isKindOfClass:UIViewController.class] ? OverlayDetails(display) : @"");
             WriteReport();
         }
     }
@@ -1194,19 +1197,47 @@ static void InitKeyboard(void) {
 // (the car's own screen is never touched). Everything that appears is also written to the report so the
 // exact class can be targeted if this guess misses.
 static NSMutableSet *gSeenWindows;
+// What a remote overlay (remote alert) is showing: its service / app and scene, read defensively.
+static NSString *OverlayDetails(UIViewController *vc) {
+    NSMutableArray *out = [NSMutableArray array];
+    NSArray *keys = @[@"serviceBundleIdentifier", @"_serviceBundleIdentifier", @"serviceName", @"definition", @"_definition",
+                      @"remoteAlertDefinition", @"sceneHandle", @"_sceneHandle", @"sceneIdentifier", @"bundleIdentifier",
+                      @"viewControllerClassName", @"configurationContext", @"_configurationContext"];
+    NSMutableArray *vcs = [NSMutableArray arrayWithObject:vc];
+    [vcs addObjectsFromArray:vc.childViewControllers];
+    for (UIViewController *v in vcs) {
+        for (NSString *k in keys) {
+            id val = nil;
+            @try { val = [v valueForKey:k]; } @catch (NSException *e) { continue; }
+            if (!val) continue;
+            NSString *d = [[val description] stringByReplacingOccurrencesOfString:@"\n" withString:@" "];
+            if (d.length > 300) d = [d substringToIndex:300];
+            [out addObject:[NSString stringWithFormat:@"%@.%@=%@", NSStringFromClass(v.class), k, d]];
+        }
+    }
+    NSString *desc = [vc.description stringByReplacingOccurrencesOfString:@"\n" withString:@" "];
+    if (desc.length > 400) desc = [desc substringToIndex:400];
+    [out addObject:[NSString stringWithFormat:@"desc=%@", desc]];
+    return [out componentsJoinedByString:@" | "];
+}
+
 static NSString *WindowDescription(UIWindow *w) {
     NSMutableArray *parts = [NSMutableArray arrayWithObject:NSStringFromClass(w.class)];
     UIViewController *vc = w.rootViewController;
     for (int i = 0; vc && i < 6; i++) { [parts addObject:NSStringFromClass(vc.class)]; vc = vc.presentedViewController; }
     for (UIViewController *c in w.rootViewController.childViewControllers) [parts addObject:NSStringFromClass(c.class)];
+    if ([NSStringFromClass(w.rootViewController.class) containsString:@"TransientOverlay"])
+        [parts addObject:[NSString stringWithFormat:@"{%@}", OverlayDetails(w.rootViewController)]];
     return [parts componentsJoinedByString:@" > "];
 }
 static BOOL CheckCarPlayWindow(UIWindow *w) {
     if (!gIsSpringBoard || w.screen != UIScreen.mainScreen) return NO;
     NSString *d = WindowDescription(w);
-    BOOL carplay = [d rangeOfString:@"carplay" options:NSCaseInsensitiveSearch].location != NSNotFound;
+    BOOL carplay = [d rangeOfString:@"carplay" options:NSCaseInsensitiveSearch].location != NSNotFound
+                || [d rangeOfString:@"carkit" options:NSCaseInsensitiveSearch].location != NSNotFound;
     if (!gSeenWindows) gSeenWindows = [NSMutableSet set];
-    if (![gSeenWindows containsObject:d] && gSeenWindows.count < 60) {
+    BOOL overlay = [d containsString:@"TransientOverlay"];
+    if ((overlay || ![gSeenWindows containsObject:d]) && gSeenWindows.count < 80) {
         [gSeenWindows addObject:d];
         Log(@"window shown%@: %@", carplay ? @" [CARPLAY]" : @"", d);
         WriteReport();
@@ -2540,7 +2571,7 @@ __attribute__((constructor)) static void Orbit17Init(void) {
         NSString *bid = NSBundle.mainBundle.bundleIdentifier;
         gIsSpringBoard = [bid isEqualToString:@"com.apple.springboard"];
         LoadPrefs();
-        Log(@"Orbit17 1.7.5 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
+        Log(@"Orbit17 1.7.6 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
         Log(@"hideVoicemailTab=%d hideThirdPartyCalls=%d", B(@"hideVoicemailTab"), B(@"hideThirdPartyCalls"));
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, PrefsChanged,
                                         CFSTR("com.local.orbit17/prefs.changed"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
