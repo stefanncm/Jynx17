@@ -883,19 +883,9 @@ static void CloseOpenFolder(void) {
     if ([ctl respondsToSelector:timer]) ((void (*)(id, SEL))objc_msgSend)(ctl, timer);
 }
 
-static NSString *OverlayDetails(UIViewController *vc);
 static void (*orig_frontDisplayDidChange)(id, SEL, id);
 static void new_frontDisplayDidChange(id self, SEL _cmd, id display) {
     orig_frontDisplayDidChange(self, _cmd, display);
-    {   // CarPlay popup report: the splash may be an app brought to the front
-        NSString *fbid = [display respondsToSelector:@selector(bundleIdentifier)] ? [display performSelector:@selector(bundleIdentifier)] : nil;
-        NSString *fcls = display ? NSStringFromClass([display class]) : @"";
-        if ((fbid && [fbid rangeOfString:@"carplay" options:NSCaseInsensitiveSearch].location != NSNotFound)
-            || [fcls containsString:@"CarPlay"] || [fcls containsString:@"TransientOverlay"]) {
-            Log(@"front display: %@ %@", fcls, fbid ?: @"");
-            WriteReport();
-        }
-    }
     if (B(@"autoCloseFolders") && display && [NSStringFromClass([display class]) containsString:@"Application"])
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ CloseOpenFolder(); });
 }
@@ -1192,70 +1182,8 @@ static void InitKeyboard(void) {
 
 #pragma mark - Settings: CarPlay popup on the iPhone screen
 
-// When CarPlay connects, SpringBoard shows a full-screen "CarPlay" splash on the phone.
-// We hide any SpringBoard window on the PHONE's screen whose window / view controller class names mention CarPlay
-// (the car's own screen is never touched). Everything that appears is also written to the report so the
-// exact class can be targeted if this guess misses.
-static NSMutableSet *gSeenWindows;
-// What a remote overlay (remote alert) is showing: its service / app and scene, read defensively.
-// What a remote overlay (remote alert) is showing, read SAFELY: only real getter methods that return objects
-// (no KVC, no instance-variable access - that crashed SpringBoard in 1.7.6).
-static NSString *OverlayDetails(UIViewController *vc) {
-    NSMutableArray *out = [NSMutableArray array];
-    NSArray *keys = @[@"serviceBundleIdentifier", @"serviceName", @"bundleIdentifier", @"viewControllerClassName", @"sceneIdentifier"];
-    NSMutableArray *vcs = [NSMutableArray arrayWithObject:vc];
-    [vcs addObjectsFromArray:vc.childViewControllers];
-    for (UIViewController *v in vcs) {
-        for (NSString *k in keys) {
-            SEL sel = NSSelectorFromString(k);
-            Method m = class_getInstanceMethod(object_getClass(v), sel);
-            if (!m || method_getNumberOfArguments(m) != 2) continue;
-            char rt[8] = {0};
-            method_getReturnType(m, rt, sizeof(rt));
-            if (rt[0] != '@') continue;
-            id val = nil;
-            @try { val = ((id (*)(id, SEL))objc_msgSend)(v, sel); } @catch (NSException *e) { continue; }
-            if (![val isKindOfClass:NSString.class]) continue;
-            [out addObject:[NSString stringWithFormat:@"%@.%@=%@", NSStringFromClass(v.class), k, val]];
-        }
-    }
-    return out.count ? [out componentsJoinedByString:@" | "] : @"no service info";
-}
-
-static NSString *WindowDescription(UIWindow *w) {
-    NSMutableArray *parts = [NSMutableArray arrayWithObject:NSStringFromClass(w.class)];
-    UIViewController *vc = w.rootViewController;
-    for (int i = 0; vc && i < 6; i++) { [parts addObject:NSStringFromClass(vc.class)]; vc = vc.presentedViewController; }
-    for (UIViewController *c in w.rootViewController.childViewControllers) [parts addObject:NSStringFromClass(c.class)];
-    if (B(@"disableCarPlayPopup") && [NSStringFromClass(w.rootViewController.class) containsString:@"TransientOverlay"])
-        [parts addObject:[NSString stringWithFormat:@"{%@}", OverlayDetails(w.rootViewController)]];
-    return [parts componentsJoinedByString:@" > "];
-}
-static BOOL CheckCarPlayWindow(UIWindow *w) {
-    if (!gIsSpringBoard || w.screen != UIScreen.mainScreen) return NO;
-    NSString *d = WindowDescription(w);
-    BOOL carplay = [d rangeOfString:@"carplay" options:NSCaseInsensitiveSearch].location != NSNotFound
-                || [d rangeOfString:@"carkit" options:NSCaseInsensitiveSearch].location != NSNotFound;
-    if (!gSeenWindows) gSeenWindows = [NSMutableSet set];
-    BOOL overlay = [d containsString:@"TransientOverlay"];
-    if ((overlay || ![gSeenWindows containsObject:d]) && gSeenWindows.count < 80) {
-        [gSeenWindows addObject:d];
-        Log(@"window shown%@: %@", carplay ? @" [CARPLAY]" : @"", d);
-        WriteReport();
-    }
-    (void)carplay;
-    return NO; // windows are only logged; the CarPlay overlay is stopped before it is presented (see below)
-}
-static void (*orig_Win_setHidden)(UIWindow *, SEL, BOOL);
-static void new_Win_setHidden(UIWindow *self, SEL _cmd, BOOL hidden) {
-    if (!hidden && CheckCarPlayWindow(self)) { orig_Win_setHidden(self, _cmd, YES); return; }
-    orig_Win_setHidden(self, _cmd, hidden);
-}
-static void (*orig_Win_makeKeyAndVisible)(UIWindow *, SEL);
-static void new_Win_makeKeyAndVisible(UIWindow *self, SEL _cmd) {
-    if (CheckCarPlayWindow(self)) { orig_Win_setHidden(self, @selector(setHidden:), YES); return; }
-    orig_Win_makeKeyAndVisible(self, _cmd);
-}
+// When CarPlay connects, the CarPlay service asks SpringBoard to show a full-screen splash on the phone
+// (a remote overlay). With the switch on, that request is dropped, so the splash never appears.
 // Read object-returning getters safely (real methods only, no KVC / ivars).
 static NSString *SafeInfo(id obj, NSArray<NSString *> *keys) {
     NSMutableArray *out = [NSMutableArray array];
@@ -1284,23 +1212,19 @@ static NSString *SafeInfo(id obj, NSArray<NSString *> *keys) {
 // skip the request for the CarPlay service, so the overlay is never put on screen.
 static void (*orig_presentOverlayRequest)(id, SEL, id, id, id);
 static void new_presentOverlayRequest(id self, SEL _cmd, id manager, id request, id session) {
+    if (!B(@"disableCarPlayPopup")) { orig_presentOverlayRequest(self, _cmd, manager, request, session); return; }
     NSArray *keys = @[@"serviceName", @"serviceBundleIdentifier", @"bundleIdentifier", @"definition", @"remoteAlertDefinition",
                       @"viewControllerClassName", @"configurationIdentifier", @"identifier"];
     NSString *info = [NSString stringWithFormat:@"session{%@} request{%@}", SafeInfo(session, keys), SafeInfo(request, keys)];
     BOOL carplay = [info rangeOfString:@"carplay" options:NSCaseInsensitiveSearch].location != NSNotFound
                 || [info rangeOfString:@"carkit" options:NSCaseInsensitiveSearch].location != NSNotFound;
-    BOOL block = carplay && B(@"disableCarPlayPopup");
-    Log(@"remote overlay%@%@: %@", carplay ? @" [CARPLAY]" : @"", block ? @" BLOCKED" : @"", info);
-    WriteReport();
-    if (block) return;
+    if (carplay) { Log(@"CarPlay popup blocked"); return; }
     orig_presentOverlayRequest(self, _cmd, manager, request, session);
 }
 
 static void HookCarPlayPopup(void) {
     Hook("SpringBoard", @selector(remoteTransientOverlaySessionManager:performPresentationRequest:forSession:),
          (IMP)new_presentOverlayRequest, (IMP *)&orig_presentOverlayRequest);
-    Hook("UIWindow", @selector(setHidden:), (IMP)new_Win_setHidden, (IMP *)&orig_Win_setHidden);
-    Hook("UIWindow", @selector(makeKeyAndVisible), (IMP)new_Win_makeKeyAndVisible, (IMP *)&orig_Win_makeKeyAndVisible);
 }
 
 static void InitSpringBoardSection(void) {
@@ -2615,7 +2539,7 @@ __attribute__((constructor)) static void Orbit17Init(void) {
         NSString *bid = NSBundle.mainBundle.bundleIdentifier;
         gIsSpringBoard = [bid isEqualToString:@"com.apple.springboard"];
         LoadPrefs();
-        Log(@"Orbit17 1.7.8 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
+        Log(@"Orbit17 1.7.9 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
         Log(@"hideVoicemailTab=%d hideThirdPartyCalls=%d", B(@"hideVoicemailTab"), B(@"hideThirdPartyCalls"));
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, PrefsChanged,
                                         CFSTR("com.local.orbit17/prefs.changed"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
