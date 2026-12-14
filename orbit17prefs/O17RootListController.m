@@ -107,6 +107,38 @@ static NSArray *O17AppSpecifiers(id self) {
     return specs;
 }
 
+
+// iPhones with a Home button (SE 2/3, 8...) have no Lock Screen shortcut buttons, no home bar and no
+// widgets swipe that we can control: options marked o17NeedsFaceID in the plists are hidden there.
+static BOOL O17HasHomeButton(void) {
+    static int cached = -1;
+    if (cached >= 0) return cached;
+    UIWindow *w = nil;
+    for (UIScene *sc in UIApplication.sharedApplication.connectedScenes)
+        if ([sc isKindOfClass:UIWindowScene.class]) for (UIWindow *x in ((UIWindowScene *)sc).windows) { w = x; break; }
+    CGFloat h = UIScreen.mainScreen.nativeBounds.size.height;
+    BOOL classicScreen = (h == 1136 || h == 1334 || h == 1920 || h == 2208);
+    cached = (w && w.safeAreaInsets.bottom > 0) ? 0 : (classicScreen ? 1 : (w ? 1 : 0));
+    return cached;
+}
+static NSArray *O17FilterForDevice(NSArray *specs) {
+    if (!O17HasHomeButton()) return specs;
+    NSMutableArray *out = [NSMutableArray array];
+    BOOL removed = NO;
+    for (id sp in specs) {
+        NSDictionary *pr = [sp respondsToSelector:@selector(properties)] ? [sp performSelector:@selector(properties)] : nil;
+        if ([pr[@"o17NeedsFaceID"] boolValue]) { removed = YES; continue; }
+        [out addObject:sp];
+    }
+    if (removed) {
+        id note = ((id (*)(id, SEL, id))objc_msgSend)(objc_getClass("PSSpecifier"), NSSelectorFromString(@"groupSpecifierWithName:"), nil);
+        ((void (*)(id, SEL, id, id))objc_msgSend)(note, NSSelectorFromString(@"setProperty:forKey:"),
+            @"Some options are hidden because this iPhone has a Home button.", @"footerText");
+        [out addObject:note];
+    }
+    return out;
+}
+
 static id O17_specifiers(id self, SEL _cmd) {
     id specs = [self valueForKey:@"_specifiers"];
     if (!specs) {
@@ -122,6 +154,7 @@ static id O17_specifiers(id self, SEL _cmd) {
             specs = ((id (*)(id, SEL, id, id, id))objc_msgSend)(self, withBundle, plist, self, O17Bundle());
         else
             specs = ((id (*)(id, SEL, id, id))objc_msgSend)(self, NSSelectorFromString(@"loadSpecifiersFromPlistName:target:"), plist, self);
+        specs = O17FilterForDevice(specs);
         [self setValue:specs forKey:@"_specifiers"];
     }
     return specs;
