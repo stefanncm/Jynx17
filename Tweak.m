@@ -1243,7 +1243,8 @@ static BOOL CheckCarPlayWindow(UIWindow *w) {
         Log(@"window shown%@: %@", carplay ? @" [CARPLAY]" : @"", d);
         WriteReport();
     }
-    return carplay && B(@"disableCarPlayPopup");
+    (void)carplay;
+    return NO; // windows are only logged; the CarPlay overlay is stopped before it is presented (see below)
 }
 static void (*orig_Win_setHidden)(UIWindow *, SEL, BOOL);
 static void new_Win_setHidden(UIWindow *self, SEL _cmd, BOOL hidden) {
@@ -1255,7 +1256,49 @@ static void new_Win_makeKeyAndVisible(UIWindow *self, SEL _cmd) {
     if (CheckCarPlayWindow(self)) { orig_Win_setHidden(self, @selector(setHidden:), YES); return; }
     orig_Win_makeKeyAndVisible(self, _cmd);
 }
+// Read object-returning getters safely (real methods only, no KVC / ivars).
+static NSString *SafeInfo(id obj, NSArray<NSString *> *keys) {
+    NSMutableArray *out = [NSMutableArray array];
+    if (!obj) return @"";
+    for (NSString *k in keys) {
+        SEL sel = NSSelectorFromString(k);
+        Method m = class_getInstanceMethod(object_getClass(obj), sel);
+        if (!m || method_getNumberOfArguments(m) != 2) continue;
+        char rt[8] = {0};
+        method_getReturnType(m, rt, sizeof(rt));
+        if (rt[0] != '@') continue;
+        id val = nil;
+        @try { val = ((id (*)(id, SEL))objc_msgSend)(obj, sel); } @catch (NSException *e) { continue; }
+        if (!val) continue;
+        NSString *d = [[val description] stringByReplacingOccurrencesOfString:@"\n" withString:@" "];
+        if (d.length > 300) d = [d substringToIndex:300];
+        [out addObject:[NSString stringWithFormat:@"%@=%@", k, d]];
+    }
+    NSString *desc = [[obj description] stringByReplacingOccurrencesOfString:@"\n" withString:@" "];
+    if (desc.length > 300) desc = [desc substringToIndex:300];
+    [out addObject:desc];
+    return [out componentsJoinedByString:@" | "];
+}
+
+// SpringBoard is asked to present a remote overlay (remote alert). The CarPlay splash comes this way:
+// skip the request for the CarPlay service, so the overlay is never put on screen.
+static void (*orig_presentOverlayRequest)(id, SEL, id, id, id);
+static void new_presentOverlayRequest(id self, SEL _cmd, id manager, id request, id session) {
+    NSArray *keys = @[@"serviceName", @"serviceBundleIdentifier", @"bundleIdentifier", @"definition", @"remoteAlertDefinition",
+                      @"viewControllerClassName", @"configurationIdentifier", @"identifier"];
+    NSString *info = [NSString stringWithFormat:@"session{%@} request{%@}", SafeInfo(session, keys), SafeInfo(request, keys)];
+    BOOL carplay = [info rangeOfString:@"carplay" options:NSCaseInsensitiveSearch].location != NSNotFound
+                || [info rangeOfString:@"carkit" options:NSCaseInsensitiveSearch].location != NSNotFound;
+    BOOL block = carplay && B(@"disableCarPlayPopup");
+    Log(@"remote overlay%@%@: %@", carplay ? @" [CARPLAY]" : @"", block ? @" BLOCKED" : @"", info);
+    WriteReport();
+    if (block) return;
+    orig_presentOverlayRequest(self, _cmd, manager, request, session);
+}
+
 static void HookCarPlayPopup(void) {
+    Hook("SpringBoard", @selector(remoteTransientOverlaySessionManager:performPresentationRequest:forSession:),
+         (IMP)new_presentOverlayRequest, (IMP *)&orig_presentOverlayRequest);
     Hook("UIWindow", @selector(setHidden:), (IMP)new_Win_setHidden, (IMP *)&orig_Win_setHidden);
     Hook("UIWindow", @selector(makeKeyAndVisible), (IMP)new_Win_makeKeyAndVisible, (IMP *)&orig_Win_makeKeyAndVisible);
 }
@@ -2572,7 +2615,7 @@ __attribute__((constructor)) static void Orbit17Init(void) {
         NSString *bid = NSBundle.mainBundle.bundleIdentifier;
         gIsSpringBoard = [bid isEqualToString:@"com.apple.springboard"];
         LoadPrefs();
-        Log(@"Orbit17 1.7.7 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
+        Log(@"Orbit17 1.7.8 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
         Log(@"hideVoicemailTab=%d hideThirdPartyCalls=%d", B(@"hideVoicemailTab"), B(@"hideThirdPartyCalls"));
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, PrefsChanged,
                                         CFSTR("com.local.orbit17/prefs.changed"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
