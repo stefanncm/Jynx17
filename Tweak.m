@@ -619,7 +619,12 @@ static BOOL new_iconsFlyIn(id self, SEL _cmd) { return B(@"disableIconFlyIn") ? 
 // Camera quick-action button keeps working (it used to turn grey when the capability was switched off).
 static void (*orig_CSScroll_setBounds)(UIScrollView *, SEL, CGRect);
 static void new_CSScroll_setBounds(UIScrollView *self, SEL _cmd, CGRect b) {
-    if (B(@"disableLSCamera")) {
+    // Only while the FINGER moves the page (drag, or the glide right after it). The Camera button
+    // opens the camera by scrolling to the camera page in code, and that must keep working.
+    UIGestureRecognizerState ps = self.panGestureRecognizer.state;
+    BOOL byFinger = self.isTracking || self.isDragging || self.isDecelerating
+                 || ps == UIGestureRecognizerStateBegan || ps == UIGestureRecognizerStateChanged;
+    if (B(@"disableLSCamera") && byFinger) {
         CGFloat w = self.bounds.size.width;
         if (w > 0 && self.contentSize.width >= 2 * w - 1) {
             CGFloat limit = self.contentSize.width - 2 * w; // start of the page before the camera page
@@ -2535,7 +2540,7 @@ __attribute__((constructor)) static void Orbit17Init(void) {
         NSString *bid = NSBundle.mainBundle.bundleIdentifier;
         gIsSpringBoard = [bid isEqualToString:@"com.apple.springboard"];
         LoadPrefs();
-        Log(@"Orbit17 1.7.4 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
+        Log(@"Orbit17 1.7.5 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
         Log(@"hideVoicemailTab=%d hideThirdPartyCalls=%d", B(@"hideVoicemailTab"), B(@"hideThirdPartyCalls"));
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, PrefsChanged,
                                         CFSTR("com.local.orbit17/prefs.changed"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
