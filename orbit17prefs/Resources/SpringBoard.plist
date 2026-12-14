@@ -139,7 +139,7 @@
 			<string>The swipe gestures keep working.</string>
 			<key>label</key>
 			<string>Home Bar</string>
-			<key>o17NeedsFaceID</key>
+			<key>o17HideOnHomeButton</key>
 			<true/>
 		</dict>
 		<dict>
@@ -155,7 +155,7 @@
 			<string>hideHomebarGlobally</string>
 			<key>label</key>
 			<string>Hide Everywhere</string>
-			<key>o17NeedsFaceID</key>
+			<key>o17HideOnHomeButton</key>
 			<true/>
 		</dict>
 		<dict>

@@ -1,6 +1,6 @@
 Package: com.stefanncm.orbit17
 Name: Orbit17
-Version: 1.8.0
+Version: 1.8.1
 Architecture: iphoneos-arm64e
 Description: All-in-one tweak for iOS 17: Lock Screen, Phone, SpringBoard, App Switcher, Control Center, WhatsApp, Settings grouping and more, with backup and restore.
 Maintainer: stefanncm

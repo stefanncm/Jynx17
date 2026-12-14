@@ -149,7 +149,7 @@
 			<string>hideQAFlashlight</string>
 			<key>label</key>
 			<string>Hide Flashlight</string>
-			<key>o17NeedsFaceID</key>
+			<key>o17HideOnHomeButton</key>
 			<true/>
 		</dict>
 		<dict>
@@ -165,7 +165,7 @@
 			<string>hideQACamera</string>
 			<key>label</key>
 			<string>Hide Camera</string>
-			<key>o17NeedsFaceID</key>
+			<key>o17HideOnHomeButton</key>
 			<true/>
 		</dict>
 		<dict>
@@ -181,7 +181,7 @@
 			<string>hideQuickActionImages</string>
 			<key>label</key>
 			<string>Hide Button Images</string>
-			<key>o17NeedsFaceID</key>
+			<key>o17HideOnHomeButton</key>
 			<true/>
 		</dict>
 		<dict>
@@ -197,7 +197,7 @@
 			<string>hideQABlur</string>
 			<key>label</key>
 			<string>Hide Button Background</string>
-			<key>o17NeedsFaceID</key>
+			<key>o17HideOnHomeButton</key>
 			<true/>
 		</dict>
 		<dict>
@@ -227,7 +227,7 @@
 			<string>disableTodayViewLockscreen</string>
 			<key>label</key>
 			<string>Disable Widgets Swipe</string>
-			<key>o17NeedsFaceID</key>
+			<key>o17HideOnHomeButton</key>
 			<true/>
 		</dict>
 		<dict>
@@ -249,6 +249,8 @@
 			<string>hideLSLock</string>
 			<key>label</key>
 			<string>Hide Padlock</string>
+			<key>o17HideOnHomeButton</key>
+			<true/>
 		</dict>
 		<dict>
 			<key>PostNotification</key>

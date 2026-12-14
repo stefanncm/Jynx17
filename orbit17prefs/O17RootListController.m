@@ -108,8 +108,9 @@ static NSArray *O17AppSpecifiers(id self) {
 }
 
 
-// iPhones with a Home button (SE 2/3, 8...) have no Lock Screen shortcut buttons, no home bar and no
-// widgets swipe that we can control: options marked o17NeedsFaceID in the plists are hidden there.
+// iPhones with a Home button (SE 2/3, 8...) unlock with Touch ID in the Home button: they have no Face ID padlock,
+// no Lock Screen shortcut buttons, no home bar and no widgets swipe we can control.
+// Options marked o17HideOnHomeButton in the plists are hidden there.
 static BOOL O17HasHomeButton(void) {
     static int cached = -1;
     if (cached >= 0) return cached;
@@ -127,7 +128,7 @@ static NSArray *O17FilterForDevice(NSArray *specs) {
     BOOL removed = NO;
     for (id sp in specs) {
         NSDictionary *pr = [sp respondsToSelector:@selector(properties)] ? [sp performSelector:@selector(properties)] : nil;
-        if ([pr[@"o17NeedsFaceID"] boolValue]) { removed = YES; continue; }
+        if ([pr[@"o17HideOnHomeButton"] boolValue]) { removed = YES; continue; }
         [out addObject:sp];
     }
     if (removed) {
