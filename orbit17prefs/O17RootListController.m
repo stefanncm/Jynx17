@@ -513,6 +513,67 @@ static UITableViewCell *O17_cellForRow(id self, SEL _cmd, UITableView *tv, NSInd
     return c;
 }
 
+
+// --- WhatsApp tab order ---
+// Drag-to-reorder list; saved as waTabOrder (array of tab keys) and picked up by WhatsApp on its next launch.
+static NSArray<NSString *> *O17WATabKeys(void) { return @[@"chats", @"updates", @"communities", @"calls", @"you"]; }
+static NSString *O17WATabName(NSString *k) {
+    NSDictionary *n = @{@"chats": @"Chats", @"updates": @"Updates", @"communities": @"Communities", @"calls": @"Calls", @"you": @"You"};
+    return n[k] ?: k;
+}
+@interface O17WATabOrderController : UITableViewController
+@property (nonatomic, strong) NSMutableArray<NSString *> *order;
+@end
+@implementation O17WATabOrderController
+- (instancetype)init { return [super initWithStyle:UITableViewStyleInsetGrouped]; }
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"Tab Order";
+    CFPreferencesAppSynchronize(O17_DOMAIN);
+    NSArray *saved = (__bridge_transfer NSArray *)CFPreferencesCopyAppValue(CFSTR("waTabOrder"), O17_DOMAIN);
+    NSMutableArray *o = [NSMutableArray array];
+    if ([saved isKindOfClass:NSArray.class]) for (id k in saved) if ([O17WATabKeys() containsObject:k] && ![o containsObject:k]) [o addObject:k];
+    for (NSString *k in O17WATabKeys()) if (![o containsObject:k]) [o addObject:k];
+    self.order = o;
+    self.tableView.editing = YES;
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Reset" style:UIBarButtonItemStylePlain target:self action:@selector(resetOrder)];
+}
+- (void)save {
+    CFPreferencesSetAppValue(CFSTR("waTabOrder"), (__bridge CFArrayRef)self.order, O17_DOMAIN);
+    CFPreferencesAppSynchronize(O17_DOMAIN);
+    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), CFSTR("com.local.orbit17/prefs.changed"), NULL, NULL, true);
+}
+- (void)resetOrder {
+    self.order = [O17WATabKeys() mutableCopy];
+    CFPreferencesSetAppValue(CFSTR("waTabOrder"), NULL, O17_DOMAIN);
+    CFPreferencesAppSynchronize(O17_DOMAIN);
+    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), CFSTR("com.local.orbit17/prefs.changed"), NULL, NULL, true);
+    [self.tableView reloadData];
+}
+- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return (NSInteger)self.order.count; }
+- (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
+    return @"Drag the tabs into the order you want, left to right. Hidden tabs keep their place for when you show them again. Close WhatsApp from the App Switcher and reopen it to apply.";
+}
+- (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)ip {
+    UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+    c.textLabel.text = O17WATabName(self.order[ip.row]);
+    c.showsReorderControl = YES;
+    return c;
+}
+- (UITableViewCellEditingStyle)tableView:(UITableView *)t editingStyleForRowAtIndexPath:(NSIndexPath *)ip { return UITableViewCellEditingStyleNone; }
+- (BOOL)tableView:(UITableView *)t shouldIndentWhileEditingRowAtIndexPath:(NSIndexPath *)ip { return NO; }
+- (BOOL)tableView:(UITableView *)t canMoveRowAtIndexPath:(NSIndexPath *)ip { return YES; }
+- (void)tableView:(UITableView *)t moveRowAtIndexPath:(NSIndexPath *)from toIndexPath:(NSIndexPath *)to {
+    NSString *k = self.order[from.row];
+    [self.order removeObjectAtIndex:from.row];
+    [self.order insertObject:k atIndex:to.row];
+    [self save];
+}
+@end
+static void O17_showWATabOrder(UIViewController *self, SEL _cmd) {
+    [self.navigationController pushViewController:[O17WATabOrderController new] animated:YES];
+}
+
 static void O17MakeClass(const char *name, Class base) {
     if (objc_getClass(name)) return;
     Class c = objc_allocateClassPair(base, name, 0);
@@ -524,6 +585,7 @@ static void O17MakeClass(const char *name, Class base) {
     class_addMethod(c, NSSelectorFromString(@"restorePrefs"), (IMP)O17_restorePrefs, "v@:");
     class_addMethod(c, NSSelectorFromString(@"resetPrefs"), (IMP)O17_resetPrefs, "v@:");
     class_addMethod(c, NSSelectorFromString(@"userspaceReboot"), (IMP)O17_userspaceReboot, "v@:");
+    class_addMethod(c, NSSelectorFromString(@"showWATabOrder"), (IMP)O17_showWATabOrder, "v@:");
     if (sSuperCellForRow) class_addMethod(c, @selector(tableView:cellForRowAtIndexPath:), (IMP)O17_cellForRow, "@@:@@");
     objc_registerClassPair(c);
 }
