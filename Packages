@@ -1,17 +1,40 @@
 Package: com.stefanncm.orbit17
-Version: 1.7.9
+Version: 1.10.0
 Architecture: iphoneos-arm64e
 Maintainer: stefanncm
-Installed-Size: 1040
+Installed-Size: 1060
 Depends: mobilesubstrate, preferenceloader, firmware (>= 17.0)
 Conflicts: com.local.jynx17, com.local.orbit17
 Replaces: com.local.jynx17, com.local.orbit17
 Provides: com.local.orbit17
-Filename: debs/com.stefanncm.orbit17_1.7.9_iphoneos-arm64e.deb
-Size: 115918
-MD5sum: 65c4c1a9121a01c3255d970f649d6fc4
-SHA1: 9f64721ceee6fbc8ece9f198fc055f97e3e0003f
-SHA256: 72735e744b0ace5a157adc65e8261f6447c88ca3894fdff69ce759de51c1cf60
+Filename: debs/com.stefanncm.orbit17_1.10.0_iphoneos-arm64e.deb
+Size: 119948
+MD5sum: abd02141d0cf8d1a0a0aba28184e85aa
+SHA1: 10a8531824866028a3d49c2886e2574c6f93c1ac
+SHA256: d01ae985ca8e431ef72be24643d98f9bf5289cac8a8e73a54ecca366b848a503
+Section: Tweaks
+Homepage: https://github.com/stefanncm/Orbit17
+Description: All-in-one tweak for iOS 17: Lock Screen, Phone, SpringBoard, App Switcher, Control Center, WhatsApp, Settings grouping and more, with backup and restore.
+Author: stefanncm
+Depiction: https://stefanncm.github.io/Orbit17/depictions/orbit17.html
+Icon: https://stefanncm.github.io/Orbit17/icon.png
+Name: Orbit17
+Sileodepiction: https://stefanncm.github.io/Orbit17/depictions/orbit17.json
+
+Package: com.stefanncm.orbit17
+Version: 1.10.0
+Architecture: iphoneos-arm64
+Maintainer: stefanncm
+Installed-Size: 1060
+Depends: mobilesubstrate, preferenceloader, firmware (>= 17.0)
+Conflicts: com.local.jynx17, com.local.orbit17
+Replaces: com.local.jynx17, com.local.orbit17
+Provides: com.local.orbit17
+Filename: debs/com.stefanncm.orbit17_1.10.0_iphoneos-arm64.deb
+Size: 119824
+MD5sum: 3f41b0386c8f87059a10cb0f2b9bb50e
+SHA1: 947d4b13889ff0dd83d9585e6240528fa00f8ea4
+SHA256: f8224f183155badadaace05d6b787a4bb35d6378b198e3f520ee8f93ec575934
 Section: Tweaks
 Homepage: https://github.com/stefanncm/Orbit17
 Description: All-in-one tweak for iOS 17: Lock Screen, Phone, SpringBoard, App Switcher, Control Center, WhatsApp, Settings grouping and more, with backup and restore.
