@@ -24,7 +24,7 @@ static NSDictionary *gPrefs;
 static BOOL gIsSpringBoard;
 
 // Folder of the jailbreak root, worked out from where this dylib was loaded from
-// (roothide puts it at .../.jbroot-XXXX/Library/MobileSubstrate/DynamicLibraries/Orbit17.dylib).
+// (roothide: .../.jbroot-XXXX/...; rootless Dopamine: /var/jb/... or its real /private/preboot/... path).
 static NSString *gDylibPath;
 static NSString *MirrorPath(void) {
     static NSString *path;
@@ -44,6 +44,7 @@ static NSString *MirrorPath(void) {
                 NSRange m = [dylib rangeOfString:marker];
                 if (m.location != NSNotFound) { root = [dylib substringToIndex:m.location]; break; }
             }
+            if (!root.length) root = @"/var/jb"; // rootless Dopamine
         }
         if (root) path = [root stringByAppendingPathComponent:@"var/mobile/Library/Orbit17/prefs.plist"];
     });
@@ -2539,7 +2540,7 @@ __attribute__((constructor)) static void Orbit17Init(void) {
         NSString *bid = NSBundle.mainBundle.bundleIdentifier;
         gIsSpringBoard = [bid isEqualToString:@"com.apple.springboard"];
         LoadPrefs();
-        Log(@"Orbit17 1.8.2 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
+        Log(@"Orbit17 1.9.0 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
         Log(@"hideVoicemailTab=%d hideThirdPartyCalls=%d", B(@"hideVoicemailTab"), B(@"hideThirdPartyCalls"));
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, PrefsChanged,
                                         CFSTR("com.local.orbit17/prefs.changed"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);

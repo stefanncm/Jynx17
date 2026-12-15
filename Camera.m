@@ -10,15 +10,29 @@
 
 static BOOL gBlock;
 
+// Jailbreak root from where this dylib was loaded from:
+// RootHide .../.jbroot-XXXX/..., rootless /var/jb/... (or its real /private/preboot/... path).
 static NSString *MirrorPath(void) {
-    Dl_info info;
-    if (!dladdr((const void *)&MirrorPath, &info) || !info.dli_fname) return nil;
-    NSString *dylib = @(info.dli_fname);
-    NSRange r = [dylib rangeOfString:@"/.jbroot-"];
-    if (r.location == NSNotFound) return nil;
-    NSRange end = [dylib rangeOfString:@"/" options:0 range:NSMakeRange(r.location + 1, dylib.length - r.location - 1)];
-    NSString *root = end.location != NSNotFound ? [dylib substringToIndex:end.location] : dylib;
-    return [root stringByAppendingPathComponent:@"var/mobile/Library/Orbit17/prefs.plist"];
+    static NSString *path;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        Dl_info info;
+        if (!dladdr((const void *)&MirrorPath, &info) || !info.dli_fname) return;
+        NSString *dylib = @(info.dli_fname), *root = nil;
+        NSRange r = [dylib rangeOfString:@"/.jbroot-"];
+        if (r.location != NSNotFound) {
+            NSRange end = [dylib rangeOfString:@"/" options:0 range:NSMakeRange(r.location + 1, dylib.length - r.location - 1)];
+            root = end.location != NSNotFound ? [dylib substringToIndex:end.location] : dylib;
+        } else {
+            for (NSString *marker in @[@"/usr/lib/TweakInject/", @"/Library/MobileSubstrate/", @"/usr/lib/"]) {
+                NSRange m = [dylib rangeOfString:marker];
+                if (m.location != NSNotFound) { root = [dylib substringToIndex:m.location]; break; }
+            }
+            if (!root.length) root = @"/var/jb";
+        }
+        path = [root stringByAppendingPathComponent:@"var/mobile/Library/Orbit17/prefs.plist"];
+    });
+    return path;
 }
 
 static void LoadPref(void) {

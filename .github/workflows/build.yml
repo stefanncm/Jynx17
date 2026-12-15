@@ -28,13 +28,29 @@ jobs:
           VER=$(grep '^Version:' control | awk '{print $2}')
           sed -i '' "s/@VERSION@/$VER/" orbit17prefs/Resources/Root.plist
 
-      - name: Build
-        run: gmake package FINALPACKAGE=1 THEOS="$HOME/theos"
+      - name: Build (RootHide + normal Dopamine)
+        run: |
+          mkdir -p out
+          for SCHEME in roothide rootless; do
+            echo "::group::Build $SCHEME"
+            rm -rf .theos packages orbit17prefs/.theos orbit17helper/.theos
+            gmake package FINALPACKAGE=1 THEOS="$HOME/theos" THEOS_PACKAGE_SCHEME=$SCHEME
+            DEB=$(ls packages/*.deb | head -1)
+            ARCH=$(dpkg-deb -f "$DEB" Architecture)
+            if [ "$SCHEME" = rootless ]; then WANT=iphoneos-arm64; else WANT=iphoneos-arm64e; fi
+            if [ "$ARCH" != "$WANT" ]; then echo "::error::$SCHEME deb has Architecture $ARCH, expected $WANT"; exit 1; fi
+            dpkg-deb -c "$DEB" | awk '{print $6}' > "$RUNNER_TEMP/files-$SCHEME.txt"
+            if [ "$SCHEME" = rootless ] && ! grep -Eq '^(\./)?var/jb/' "$RUNNER_TEMP/files-$SCHEME.txt"; then echo "::error::rootless deb has no /var/jb files"; exit 1; fi
+            if [ "$SCHEME" = roothide ] && grep -Eq '^(\./)?var/jb/' "$RUNNER_TEMP/files-$SCHEME.txt"; then echo "::error::roothide deb must not use /var/jb"; exit 1; fi
+            cp "$DEB" out/
+            echo "::endgroup::"
+          done
+          ls -l out
 
       - uses: actions/upload-artifact@v4
         with:
           name: Orbit17-roothide
-          path: packages/*.deb
+          path: out/*.deb
 
       - name: Remove previous release (keep only the newest build)
         env:
@@ -46,8 +62,13 @@ jobs:
         with:
           tag_name: latest
           name: Orbit17 (latest build)
-          body: "Orbit17 for iOS 17 - 17.3.1 (RootHide). Easiest: add the Sileo source https://stefanncm.github.io/Orbit17/ - or install this deb with Sileo or Filza, then do a userspace reboot."
-          files: packages/*.deb
+          body: |
+            Orbit17 for iOS 17 - 17.3.1 on Dopamine.
+            Easiest: add the Sileo source https://stefanncm.github.io/repo/ - Sileo picks the right build.
+            Or install a deb by hand with Sileo or Filza, then do a userspace reboot:
+            - Dopamine RootHide: the file ending in _iphoneos-arm64e.deb
+            - normal Dopamine (rootless): the file ending in _iphoneos-arm64.deb
+          files: out/*.deb
           make_latest: true
 
   repo:
@@ -71,8 +92,8 @@ jobs:
           VER=$(grep '^Version:' control | awk '{print $2}')
           mkdir -p site/debs site/depictions
           cp newdeb/*.deb site/debs/
-          # keep the 5 newest versions
-          ls -1t site/debs/*.deb | tail -n +6 | xargs -r rm -f
+          # keep the 5 newest versions of each build (RootHide and rootless)
+          for A in iphoneos-arm64e iphoneos-arm64; do ls -1t site/debs/*_${A}.deb 2>/dev/null | tail -n +6 | xargs -r rm -f; done
           cp repo/CydiaIcon.png repo/icon.png repo/index.html site/
           sed "s/@VERSION@/$VER/" repo/orbit17.json > site/depictions/orbit17.json
           sed "s/@VERSION@/$VER/" repo/orbit17.html > site/depictions/orbit17.html
