@@ -30,7 +30,7 @@ static NSString *MirrorPath(void) {
             }
             if (!root.length) root = @"/var/jb";
         }
-        path = [root stringByAppendingPathComponent:@"var/mobile/Library/Preferences/com.local.orbit17.plist"];
+        path = [root stringByAppendingPathComponent:@"var/mobile/Library/Preferences/com.stefanncm.orbit17.plist"];
     });
     return path;
 }
@@ -39,8 +39,8 @@ static void LoadPref(void) {
     NSDictionary *d = MirrorPath() ? [NSDictionary dictionaryWithContentsOfFile:MirrorPath()] : nil;
     id v = d[@"disableCameraShutter"];
     if (!v) {
-        CFPreferencesAppSynchronize(CFSTR("com.local.orbit17"));
-        v = (__bridge_transfer id)CFPreferencesCopyAppValue(CFSTR("disableCameraShutter"), CFSTR("com.local.orbit17"));
+        CFPreferencesAppSynchronize(CFSTR("com.stefanncm.orbit17"));
+        v = (__bridge_transfer id)CFPreferencesCopyAppValue(CFSTR("disableCameraShutter"), CFSTR("com.stefanncm.orbit17"));
     }
     gBlock = [v respondsToSelector:@selector(boolValue)] && [v boolValue];
 }
@@ -66,7 +66,7 @@ __attribute__((constructor)) static void Orbit17CameraInit(void) {
         if (@available(iOS 17.0, *)) {} else return;
         LoadPref();
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, PrefsChanged,
-                                        CFSTR("com.local.orbit17/prefs.changed"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
+                                        CFSTR("com.stefanncm.orbit17/prefs.changed"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
         MSHookFunction((void *)AudioServicesPlaySystemSound, (void *)new_Play, (void **)&orig_Play);
         MSHookFunction((void *)AudioServicesPlaySystemSoundWithCompletion, (void *)new_PlayCompletion, (void **)&orig_PlayCompletion);
         void *opts = dlsym(RTLD_DEFAULT, "AudioServicesPlaySystemSoundWithOptions");

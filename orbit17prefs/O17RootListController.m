@@ -54,8 +54,8 @@ static NSArray *O17AppSpecifiers(id self) {
 
     // Which apps are already selected (read once)
     NSDictionary *current = nil;
-    CFPreferencesAppSynchronize(CFSTR("com.local.orbit17"));
-    CFDictionaryRef all = CFPreferencesCopyMultiple(NULL, CFSTR("com.local.orbit17"), kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    CFPreferencesAppSynchronize(CFSTR("com.stefanncm.orbit17"));
+    CFDictionaryRef all = CFPreferencesCopyMultiple(NULL, CFSTR("com.stefanncm.orbit17"), kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
     if (all) { current = (__bridge_transfer NSDictionary *)all; }
 
     id ws = O17Call(objc_getClass("LSApplicationWorkspace"), @"defaultWorkspace");
@@ -86,8 +86,8 @@ static NSArray *O17AppSpecifiers(id self) {
             id spec = ((id (*)(id, SEL, id, id, SEL, SEL, Class, NSInteger, Class))objc_msgSend)(specCls, make, r[@"name"], self,
                          NSSelectorFromString(@"setPreferenceValue:specifier:"), NSSelectorFromString(@"readPreferenceValue:"), Nil, 6, Nil);
             ((void (*)(id, SEL, id, id))objc_msgSend)(spec, setProp, [@"exclude-" stringByAppendingString:r[@"bid"]], @"key");
-            ((void (*)(id, SEL, id, id))objc_msgSend)(spec, setProp, @"com.local.orbit17", @"defaults");
-            ((void (*)(id, SEL, id, id))objc_msgSend)(spec, setProp, @"com.local.orbit17/prefs.changed", @"PostNotification");
+            ((void (*)(id, SEL, id, id))objc_msgSend)(spec, setProp, @"com.stefanncm.orbit17", @"defaults");
+            ((void (*)(id, SEL, id, id))objc_msgSend)(spec, setProp, @"com.stefanncm.orbit17/prefs.changed", @"PostNotification");
             ((void (*)(id, SEL, id, id))objc_msgSend)(spec, setProp, @NO, @"default");
             if ([UIImage respondsToSelector:iconSel]) {
                 UIImage *img = ((id (*)(id, SEL, id, int, CGFloat))objc_msgSend)(UIImage.class, iconSel, r[@"bid"], 0, UIScreen.mainScreen.scale);
@@ -168,13 +168,13 @@ static void O17_respring(UIViewController *self, SEL _cmd) {
     [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
     [a addAction:[UIAlertAction actionWithTitle:@"Respring" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x) {
         CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
-                                             CFSTR("com.local.orbit17/respring"), NULL, NULL, true);
+                                             CFSTR("com.stefanncm.orbit17/respring"), NULL, NULL, true);
     }]];
     [self presentViewController:a animated:YES completion:nil];
 }
 
 // --- Backup & Restore ---
-#define O17_DOMAIN CFSTR("com.local.orbit17")
+#define O17_DOMAIN CFSTR("com.stefanncm.orbit17")
 #define O17_MARKER @"_Orbit17Backup"
 static NSString *O17BackupDir(void) {
     static dispatch_once_t once;
@@ -331,7 +331,7 @@ static void O17ApplyBackup(UIViewController *self, NSDictionary *backup, NSStrin
         for (NSString *k in values)
             CFPreferencesSetValue((__bridge CFStringRef)k, (__bridge CFPropertyListRef)values[k], O17_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
         CFPreferencesSynchronize(O17_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), CFSTR("com.local.orbit17/prefs.changed"), NULL, NULL, true);
+        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), CFSTR("com.stefanncm.orbit17/prefs.changed"), NULL, NULL, true);
         if (importData) {
             O17ImportBackup(importData, source);
             if ([self respondsToSelector:NSSelectorFromString(@"reload")]) ((void (*)(id, SEL))objc_msgSend)(self, NSSelectorFromString(@"reload"));
@@ -474,7 +474,7 @@ static void O17DoReset(UIViewController *self) {
     for (NSString *k in O17CurrentPrefs())
         CFPreferencesSetValue((__bridge CFStringRef)k, NULL, O17_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
     CFPreferencesSynchronize(O17_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), CFSTR("com.local.orbit17/prefs.changed"), NULL, NULL, true);
+    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), CFSTR("com.stefanncm.orbit17/prefs.changed"), NULL, NULL, true);
     if ([self respondsToSelector:NSSelectorFromString(@"reloadSpecifiers")])
         ((void (*)(id, SEL))objc_msgSend)(self, NSSelectorFromString(@"reloadSpecifiers"));
     O17AskUserspaceReboot(self, @"Settings Reset", @"All switches are off and every option is back to its default. Do a userspace reboot now so everything takes effect?");
@@ -541,13 +541,13 @@ static NSString *O17WATabName(NSString *k) {
 - (void)save {
     CFPreferencesSetAppValue(CFSTR("waTabOrder"), (__bridge CFArrayRef)self.order, O17_DOMAIN);
     CFPreferencesAppSynchronize(O17_DOMAIN);
-    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), CFSTR("com.local.orbit17/prefs.changed"), NULL, NULL, true);
+    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), CFSTR("com.stefanncm.orbit17/prefs.changed"), NULL, NULL, true);
 }
 - (void)resetOrder {
     self.order = [O17WATabKeys() mutableCopy];
     CFPreferencesSetAppValue(CFSTR("waTabOrder"), NULL, O17_DOMAIN);
     CFPreferencesAppSynchronize(O17_DOMAIN);
-    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), CFSTR("com.local.orbit17/prefs.changed"), NULL, NULL, true);
+    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), CFSTR("com.stefanncm.orbit17/prefs.changed"), NULL, NULL, true);
     [self.tableView reloadData];
 }
 - (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return (NSInteger)self.order.count; }

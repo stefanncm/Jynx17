@@ -2,7 +2,7 @@
 // Licensed under the GNU General Public License v3.0 or later. See LICENSE.
 
 // Orbit17 - iOS 17 replacement hooks for Lynx 2 "Phone" and "Lockscreen" options.
-// Has its own settings page (Settings > Orbit17, domain com.local.orbit17).
+// Has its own settings page (Settings > Orbit17, domain com.stefanncm.orbit17).
 // Every hook checks that the class/method exists first, so a missing class on
 // iOS 17 is skipped and logged instead of crashing SpringBoard.
 // A report of what was hooked/missing is written for debugging:
@@ -19,7 +19,7 @@
 
 #pragma mark - Prefs
 
-#define LYNX_DOMAIN CFSTR("com.local.orbit17")
+#define LYNX_DOMAIN CFSTR("com.stefanncm.orbit17")
 static NSDictionary *gPrefs;
 static BOOL gIsSpringBoard;
 
@@ -46,7 +46,7 @@ static NSString *MirrorPath(void) {
             }
             if (!root.length) root = @"/var/jb"; // rootless Dopamine
         }
-        if (root) path = [root stringByAppendingPathComponent:@"var/mobile/Library/Preferences/com.local.orbit17.plist"];
+        if (root) path = [root stringByAppendingPathComponent:@"var/mobile/Library/Preferences/com.stefanncm.orbit17.plist"];
     });
     return path;
 }
@@ -61,25 +61,26 @@ static void LoadPrefs(void) {
         CFRelease(keys);
     }
     if (d.count == 0) {
-        NSDictionary *f = [NSDictionary dictionaryWithContentsOfFile:@"/var/mobile/Library/Preferences/com.local.orbit17.plist"];
+        NSDictionary *f = [NSDictionary dictionaryWithContentsOfFile:@"/var/mobile/Library/Preferences/com.stefanncm.orbit17.plist"];
         if (f) [d addEntriesFromDictionary:f];
     }
     if (d.count == 0 && gIsSpringBoard) {
-        // first run after the rename: carry the settings over from the old name (Jynx17)
-        CFStringRef old = CFSTR("com.local.jynx17");
-        CFPreferencesAppSynchronize(old);
-        CFArrayRef ok = CFPreferencesCopyKeyList(old, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-        if (ok) {
+        // first run after a rename: carry the settings over from the old names (com.local.orbit17, then Jynx17)
+        for (NSString *oldName in @[@"com.local.orbit17", @"com.local.jynx17"]) {
+            CFStringRef old = (__bridge CFStringRef)oldName;
+            CFPreferencesAppSynchronize(old);
+            CFArrayRef ok = CFPreferencesCopyKeyList(old, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+            if (!ok) continue;
             CFDictionaryRef ov = CFPreferencesCopyMultiple(ok, old, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-            if (ov) {
-                NSDictionary *od = (__bridge NSDictionary *)ov;
-                for (NSString *k in od)
-                    CFPreferencesSetValue((__bridge CFStringRef)k, (__bridge CFPropertyListRef)od[k], LYNX_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-                CFPreferencesSynchronize(LYNX_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-                [d addEntriesFromDictionary:od];
-                CFRelease(ov);
-            }
             CFRelease(ok);
+            if (!ov) continue;
+            NSDictionary *od = (__bridge NSDictionary *)ov;
+            for (NSString *k in od)
+                CFPreferencesSetValue((__bridge CFStringRef)k, (__bridge CFPropertyListRef)od[k], LYNX_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+            CFPreferencesSynchronize(LYNX_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+            [d addEntriesFromDictionary:od];
+            CFRelease(ov);
+            if (d.count) break;
         }
     }
     NSString *mirror = MirrorPath();
@@ -812,7 +813,7 @@ static void new_HomeScreen_didMove(UIView *self, SEL _cmd) {
 }
 
 // --- Folder apps menu ---
-#define O17_FOLDER_SHORTCUT @"com.local.orbit17.folder-app"
+#define O17_FOLDER_SHORTCUT @"com.stefanncm.orbit17.folder-app"
 static NSArray *FolderShortcutItems(id icon) {
     Class itemCls = objc_getClass("SBSApplicationShortcutItem");
     Class iconCls = objc_getClass("SBSApplicationShortcutCustomImageIcon");
@@ -2551,7 +2552,7 @@ static void InitWhatsApp(void) {
 
 #pragma mark - Init
 
-#define CRASH_FILE @"/var/mobile/Library/Preferences/com.local.orbit17.crashcount.txt"
+#define CRASH_FILE @"/var/mobile/Library/Preferences/com.stefanncm.orbit17.crashcount.txt"
 static int ReadCrashCount(void) { return [[NSString stringWithContentsOfFile:CRASH_FILE encoding:NSUTF8StringEncoding error:nil] intValue]; }
 static void WriteCrashCount(int n) { [[NSString stringWithFormat:@"%d", n] writeToFile:CRASH_FILE atomically:YES encoding:NSUTF8StringEncoding error:nil]; }
 
@@ -2594,7 +2595,7 @@ __attribute__((constructor)) static void Orbit17Init(void) {
         Log(@"Orbit17 1.10.3 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
         Log(@"hideVoicemailTab=%d hideThirdPartyCalls=%d", B(@"hideVoicemailTab"), B(@"hideThirdPartyCalls"));
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, PrefsChanged,
-                                        CFSTR("com.local.orbit17/prefs.changed"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
+                                        CFSTR("com.stefanncm.orbit17/prefs.changed"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
 
         if (gIsSpringBoard) gSoundScreenshot = YES;
         if (gIsSpringBoard) {
@@ -2607,7 +2608,7 @@ __attribute__((constructor)) static void Orbit17Init(void) {
             }
             WriteCrashCount(crashes + 1);
             CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, RespringRequested,
-                                            CFSTR("com.local.orbit17/respring"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
+                                            CFSTR("com.stefanncm.orbit17/respring"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(40 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ WriteCrashCount(0); });
             InitSpringBoard();
             InitSpringBoardSection();
