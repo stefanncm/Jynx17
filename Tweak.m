@@ -306,13 +306,42 @@ static BOOL TabShouldHide(UIViewController *vc) {
     return NO;
 }
 
+// Tab order chosen in Orbit17 -> Phone -> Tab Order (phoneTabOrder: favorites, recents, contacts, keypad, voicemail)
+static NSString *PhoneTabKey(UIViewController *vc) {
+    UIViewController *top = [vc isKindOfClass:UINavigationController.class] ? ((UINavigationController *)vc).viewControllers.firstObject : nil;
+    NSString *n = [NSString stringWithFormat:@"%@ %@", NSStringFromClass(vc.class), top ? NSStringFromClass(top.class) : @""].lowercaseString;
+    if ([n containsString:@"voicemail"]) return @"voicemail";
+    if ([n containsString:@"favorite"]) return @"favorites";
+    if ([n containsString:@"recent"]) return @"recents";
+    if ([n containsString:@"contact"]) return @"contacts";
+    if ([n containsString:@"dialer"] || [n containsString:@"keypad"]) return @"keypad";
+    return nil;
+}
+static NSArray *PhoneOrderTabs(NSArray *vcs) {
+    NSArray *order = gPrefs[@"phoneTabOrder"];
+    if (![order isKindOfClass:NSArray.class] || !order.count || vcs.count < 2) return vcs;
+    NSMutableArray *withIdx = [NSMutableArray array];
+    [vcs enumerateObjectsUsingBlock:^(UIViewController *vc, NSUInteger i, BOOL *stop) {
+        NSString *k = PhoneTabKey(vc);
+        NSUInteger pos = k ? [order indexOfObject:k] : NSNotFound;
+        [withIdx addObject:@[@(pos == NSNotFound ? 1000 + i : pos), @(i), vc]];
+    }];
+    [withIdx sortUsingComparator:^NSComparisonResult(NSArray *a, NSArray *b) {
+        NSComparisonResult r = [a[0] compare:b[0]];
+        return r != NSOrderedSame ? r : [a[1] compare:b[1]];
+    }];
+    NSMutableArray *out = [NSMutableArray array];
+    for (NSArray *e in withIdx) [out addObject:e[2]];
+    return out;
+}
+
 static void (*orig_setVCs)(UITabBarController *, SEL, NSArray *, BOOL);
 static void new_setVCs(UITabBarController *self, SEL _cmd, NSArray *vcs, BOOL animated) {
     NSMutableArray *keep = [NSMutableArray array];
     for (UIViewController *vc in vcs)
         if (!TabShouldHide(vc)) [keep addObject:vc];
     if (keep.count == 0) keep = [vcs mutableCopy]; // never leave the app with no tabs
-    orig_setVCs(self, _cmd, keep, animated);
+    orig_setVCs(self, _cmd, PhoneOrderTabs(keep), animated);
 }
 
 // Third-party call filtering at the CallHistory level
@@ -2592,7 +2621,7 @@ __attribute__((constructor)) static void Orbit17Init(void) {
         NSString *bid = NSBundle.mainBundle.bundleIdentifier;
         gIsSpringBoard = [bid isEqualToString:@"com.apple.springboard"];
         LoadPrefs();
-        Log(@"Orbit17 1.10.3 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
+        Log(@"Orbit17 1.11.0 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
         Log(@"hideVoicemailTab=%d hideThirdPartyCalls=%d", B(@"hideVoicemailTab"), B(@"hideThirdPartyCalls"));
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, PrefsChanged,
                                         CFSTR("com.stefanncm.orbit17/prefs.changed"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
