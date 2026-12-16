@@ -1354,6 +1354,11 @@ static NSSet *ProtectedBundleIDs(void) {
 }
 
 static void ClearAllApps(void) {
+    if (B(@"clearHaptic")) { // Orbit17 -> App Switcher -> Vibrate on Clear
+        UIImpactFeedbackGenerator *g = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
+        [g prepare];
+        [g impactOccurred];
+    }
     id co = SwitcherCoordinator();
     SEL del = NSSelectorFromString(@"_deleteAppLayoutsMatchingBundleIdentifier:");
     if (![co respondsToSelector:del]) { Log(@"clear all: MISSING -%@ on %@", NSStringFromSelector(del), NSStringFromClass([co class])); WriteReport(); return; }
@@ -2621,7 +2626,7 @@ __attribute__((constructor)) static void Orbit17Init(void) {
         NSString *bid = NSBundle.mainBundle.bundleIdentifier;
         gIsSpringBoard = [bid isEqualToString:@"com.apple.springboard"];
         LoadPrefs();
-        Log(@"Orbit17 1.11.0 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
+        Log(@"Orbit17 1.11.1 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
         Log(@"hideVoicemailTab=%d hideThirdPartyCalls=%d", B(@"hideVoicemailTab"), B(@"hideThirdPartyCalls"));
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, PrefsChanged,
                                         CFSTR("com.stefanncm.orbit17/prefs.changed"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
