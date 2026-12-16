@@ -1223,6 +1223,21 @@ static void new_presentOverlayRequest(id self, SEL _cmd, id manager, id request,
     orig_presentOverlayRequest(self, _cmd, manager, request, session);
 }
 
+
+// Screenshot editor crash guard: tapping the screenshot thumbnail opens the editor as a remote overlay.
+// iOS then forwards button events to it, and -[SBRemoteTransientOverlayHostContentAdapter _performButtonEvents:]
+// can build an NSSet from a nil object and abort SpringBoard (respring). Catch that exception: the events
+// are simply dropped and the editor opens normally.
+static void (*orig_performButtonEvents)(id, SEL, uint64_t);
+static void new_performButtonEvents(id self, SEL _cmd, uint64_t events) {
+    @try { orig_performButtonEvents(self, _cmd, events); }
+    @catch (NSException *e) { Log(@"overlay button events skipped: %@", e.reason); }
+}
+static void HookOverlayButtonGuard(void) {
+    Hook("SBRemoteTransientOverlayHostContentAdapter", NSSelectorFromString(@"_performButtonEvents:"),
+         (IMP)new_performButtonEvents, (IMP *)&orig_performButtonEvents);
+}
+
 static void HookCarPlayPopup(void) {
     Hook("SpringBoard", @selector(remoteTransientOverlaySessionManager:performPresentationRequest:forSession:),
          (IMP)new_presentOverlayRequest, (IMP *)&orig_presentOverlayRequest);
@@ -1252,6 +1267,7 @@ static void InitSpringBoardSection(void) {
     HookShutterSound();
     HookChargingChime();
     HookCarPlayPopup();
+    HookOverlayButtonGuard();
 }
 
 
@@ -2582,7 +2598,7 @@ __attribute__((constructor)) static void Orbit17Init(void) {
         NSString *bid = NSBundle.mainBundle.bundleIdentifier;
         gIsSpringBoard = [bid isEqualToString:@"com.apple.springboard"];
         LoadPrefs();
-        Log(@"Orbit17 1.10.0 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
+        Log(@"Orbit17 1.10.1 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
         Log(@"hideVoicemailTab=%d hideThirdPartyCalls=%d", B(@"hideVoicemailTab"), B(@"hideThirdPartyCalls"));
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, PrefsChanged,
                                         CFSTR("com.local.orbit17/prefs.changed"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
