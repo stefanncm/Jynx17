@@ -46,7 +46,7 @@ static NSString *MirrorPath(void) {
             }
             if (!root.length) root = @"/var/jb"; // rootless Dopamine
         }
-        if (root) path = [root stringByAppendingPathComponent:@"var/mobile/Library/Orbit17/prefs.plist"];
+        if (root) path = [root stringByAppendingPathComponent:@"var/mobile/Library/Preferences/com.local.orbit17.plist"];
     });
     return path;
 }
@@ -90,6 +90,13 @@ static void LoadPrefs(void) {
             NSMutableDictionary *copy = [d mutableCopy];
             [copy removeObjectForKey:@"phoneReport"];
             [copy writeToFile:mirror atomically:YES];
+            // the copy used to live in var/mobile/Library/Orbit17/prefs.plist: remove that old folder
+            static dispatch_once_t cleanOnce;
+            dispatch_once(&cleanOnce, ^{
+                NSString *oldDir = [[mirror stringByDeletingLastPathComponent].stringByDeletingLastPathComponent stringByAppendingPathComponent:@"Orbit17"];
+                if ([[NSFileManager defaultManager] fileExistsAtPath:[oldDir stringByAppendingPathComponent:@"prefs.plist"]])
+                    [[NSFileManager defaultManager] removeItemAtPath:oldDir error:nil];
+            });
         }
     } else if (mirror) {
         // Sandboxed apps (Phone): prefer the mirror written by SpringBoard.
@@ -2584,7 +2591,7 @@ __attribute__((constructor)) static void Orbit17Init(void) {
         NSString *bid = NSBundle.mainBundle.bundleIdentifier;
         gIsSpringBoard = [bid isEqualToString:@"com.apple.springboard"];
         LoadPrefs();
-        Log(@"Orbit17 1.10.2 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
+        Log(@"Orbit17 1.10.3 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
         Log(@"hideVoicemailTab=%d hideThirdPartyCalls=%d", B(@"hideVoicemailTab"), B(@"hideThirdPartyCalls"));
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, PrefsChanged,
                                         CFSTR("com.local.orbit17/prefs.changed"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);

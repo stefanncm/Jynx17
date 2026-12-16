@@ -30,7 +30,7 @@ static NSString *MirrorPath(void) {
             }
             if (!root.length) root = @"/var/jb";
         }
-        path = [root stringByAppendingPathComponent:@"var/mobile/Library/Orbit17/prefs.plist"];
+        path = [root stringByAppendingPathComponent:@"var/mobile/Library/Preferences/com.local.orbit17.plist"];
     });
     return path;
 }
