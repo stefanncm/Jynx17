@@ -104,6 +104,10 @@ static void LoadPrefs(void) {
         NSDictionary *m = [NSDictionary dictionaryWithContentsOfFile:mirror];
         if (m.count) [d setDictionary:m];
     }
+    // Master switch (Orbit17 -> Enabled): when off, every feature reads as off, but the
+    // individual choices stay saved and come back when it is turned on again.
+    id master = d[@"tweakEnabled"];
+    if ([master respondsToSelector:@selector(boolValue)] && ![master boolValue]) d = [@{@"tweakEnabled": @NO} mutableCopy];
     gPrefs = [d copy];
 }
 
@@ -2626,7 +2630,7 @@ __attribute__((constructor)) static void Orbit17Init(void) {
         NSString *bid = NSBundle.mainBundle.bundleIdentifier;
         gIsSpringBoard = [bid isEqualToString:@"com.apple.springboard"];
         LoadPrefs();
-        Log(@"Orbit17 1.11.1 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
+        Log(@"Orbit17 1.12.0 in %@, iOS %@, %lu prefs loaded, mirror %@, dylib %@", bid, UIDevice.currentDevice.systemVersion, (unsigned long)gPrefs.count, MirrorPath(), gDylibPath);
         Log(@"hideVoicemailTab=%d hideThirdPartyCalls=%d", B(@"hideVoicemailTab"), B(@"hideThirdPartyCalls"));
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, PrefsChanged,
                                         CFSTR("com.stefanncm.orbit17/prefs.changed"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
